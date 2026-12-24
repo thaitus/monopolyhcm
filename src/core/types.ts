@@ -1,0 +1,168 @@
+import type { DeckType } from '../data';
+import type { RngState } from './rng';
+
+export type TurnPhase =
+  | 'pre_roll'
+  | 'buy_decision'
+  | 'auction'
+  | 'debt'
+  | 'post_roll'
+  | 'trade_response'
+  | 'game_over';
+
+export interface PlayerState {
+  id: number;
+  name: string;
+  cash: number;
+  position: number;
+  inJail: boolean;
+  jailTurns: number;
+  consecutiveDoubles: number;
+  jailFreeCards: DeckType[];
+  bankrupt: boolean;
+  bankruptTo: number | null;
+}
+
+export interface PropertyState {
+  ownerId: number | null;
+  houses: number; // 0..4
+  hasHotel: boolean;
+  mortgaged: boolean;
+}
+
+export interface BankState {
+  houses: number;
+  hotels: number;
+}
+
+export interface DeckState {
+  chance: string[];
+  chanceDiscard: string[];
+  fate: string[];
+  fateDiscard: string[];
+}
+
+export interface AuctionState {
+  tileIndex: number;
+  highestBid: number;
+  highestBidderId: number | null;
+  activeBidderIds: number[];
+  turnCursor: number;
+  passedBidderIds: number[];
+  isBankruptcyAuction: boolean;
+  resumePhase: Exclude<TurnPhase, 'auction' | 'game_over'>;
+}
+
+export interface DebtItem {
+  debtorId: number;
+  creditorId: number | null; // null = ngân hàng
+  amount: number;
+  reason: string;
+}
+
+export interface TradeOffer {
+  fromPlayerId: number;
+  toPlayerId: number;
+  offerCash: number;
+  offerTileIndices: number[];
+  offerJailCards: number;
+  requestCash: number;
+  requestTileIndices: number[];
+  requestJailCards: number;
+}
+
+export interface PendingTradeState {
+  offer: TradeOffer;
+  resumePhase: Exclude<TurnPhase, 'trade_response' | 'game_over'>;
+}
+
+export interface PendingForcedJailMove {
+  playerId: number;
+  dice: [number, number];
+}
+
+export type GameLogType =
+  | 'system'
+  | 'dice'
+  | 'move'
+  | 'buy'
+  | 'auction'
+  | 'rent'
+  | 'tax'
+  | 'card'
+  | 'jail'
+  | 'build'
+  | 'sell'
+  | 'mortgage'
+  | 'trade'
+  | 'debt'
+  | 'bankruptcy'
+  | 'game_over';
+
+export interface GameLogEntry {
+  turn: number;
+  round: number;
+  type: GameLogType;
+  actorId?: number;
+  tileIndex?: number;
+  amount?: number;
+  message: string;
+}
+
+export interface GameState {
+  rng: RngState;
+  round: number;
+  turn: number;
+  activePlayerIndex: number;
+  phase: TurnPhase;
+  hasRolled: boolean;
+  extraRollEarned: boolean;
+  lastDice: [number, number] | null;
+  players: PlayerState[];
+  properties: Record<number, PropertyState>;
+  bank: BankState;
+  decks: DeckState;
+  pendingBuyTileIndex: number | null;
+  pendingAuction: AuctionState | null;
+  pendingBankAuctionQueue: number[];
+  pendingDebts: DebtItem[];
+  debtResumePhase: Exclude<TurnPhase, 'debt' | 'game_over'> | null;
+  debtResumePlayerIndex: number | null;
+  pendingForcedJailMove: PendingForcedJailMove | null;
+  pendingTrade: PendingTradeState | null;
+  lastDrawnCardId: string | null;
+  winnerId: number | null;
+  log: GameLogEntry[];
+}
+
+export type GameAction =
+  | { type: 'roll_dice' }
+  | { type: 'pay_jail_bail' }
+  | { type: 'use_jail_card'; deck?: DeckType }
+  | { type: 'buy_property' }
+  | { type: 'decline_property' }
+  | { type: 'place_bid'; amount: number }
+  | { type: 'pass_bid' }
+  | { type: 'build_house'; tileIndex: number }
+  | { type: 'sell_building'; tileIndex: number }
+  | { type: 'mortgage_property'; tileIndex: number }
+  | { type: 'unmortgage_property'; tileIndex: number }
+  | { type: 'propose_trade'; offer: TradeOffer }
+  | { type: 'accept_trade' }
+  | { type: 'reject_trade' }
+  | { type: 'pay_debt' }
+  | { type: 'declare_bankruptcy' }
+  | { type: 'end_turn' };
+
+export type ActionResult =
+  | { ok: true; state: GameState }
+  | { ok: false; error: string; state: GameState };
+
+export interface CreatePlayerInput {
+  name: string;
+}
+
+export interface CreateGameOptions {
+  seed: number;
+  players: CreatePlayerInput[];
+}
