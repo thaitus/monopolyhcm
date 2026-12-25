@@ -1,9 +1,13 @@
-import type { CharacterConfig } from '../data';
+import type { AiExpression, CharacterConfig } from '../data';
 
 /**
  * Tạo hình SVG nhân vật đầu to hoạt hình dễ thương (dễ thay bằng PNG/SVG art sau này).
  */
-export function buildCharacterSvg(character: CharacterConfig, size = 64): string {
+export function buildCharacterSvg(
+  character: CharacterConfig,
+  size = 64,
+  expression: AiExpression = 'neutral',
+): string {
   const { color, hatColor, skinColor, avatarVariant } = character;
 
   let accessory = '';
@@ -51,7 +55,34 @@ export function buildCharacterSvg(character: CharacterConfig, size = 64): string
   const eyes =
     avatarVariant === 'anh_bay'
       ? ''
-      : `
+      : expression === 'happy' || expression === 'excited'
+        ? `
+      <path d="M25.5 40.5 Q28 36.8 30.5 40.5" fill="none" stroke="#0F172A" stroke-width="2.3" stroke-linecap="round"/>
+      <path d="M37.5 40.5 Q40 36.8 42.5 40.5" fill="none" stroke="#0F172A" stroke-width="2.3" stroke-linecap="round"/>
+    `
+        : expression === 'angry'
+          ? `
+      <line x1="25" y1="36.2" x2="30.5" y2="38.2" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+      <line x1="43" y1="36.2" x2="37.5" y2="38.2" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="28" cy="40.5" r="2.4" fill="#0F172A"/>
+      <circle cx="40" cy="40.5" r="2.4" fill="#0F172A"/>
+    `
+          : expression === 'worried'
+            ? `
+      <line x1="25" y1="37.2" x2="30.5" y2="35.6" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="43" y1="37.2" x2="37.5" y2="35.6" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="28" cy="40.5" r="2.3" fill="#0F172A"/>
+      <circle cx="40" cy="40.5" r="2.3" fill="#0F172A"/>
+      <circle cx="48.5" cy="36.5" r="2" fill="#38BDF8" opacity="0.9"/>
+    `
+            : expression === 'smug'
+              ? `
+      <path d="M25.5 39.2 L30.5 39.2" stroke="#0F172A" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="28" cy="41" r="2" fill="#0F172A"/>
+      <path d="M37.5 39.2 L42.5 39.2" stroke="#0F172A" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="40" cy="41" r="2" fill="#0F172A"/>
+    `
+              : `
       <circle cx="28" cy="40" r="2.6" fill="#0F172A"/>
       <circle cx="40" cy="40" r="2.6" fill="#0F172A"/>
       <circle cx="28.9" cy="39.1" r="0.9" fill="#FFFFFF"/>
@@ -59,9 +90,17 @@ export function buildCharacterSvg(character: CharacterConfig, size = 64): string
     `;
 
   const smile =
-    avatarVariant === 'chu_tu'
-      ? `<path d="M30 47 Q34 50 38 47" fill="none" stroke="#9A3412" stroke-width="2" stroke-linecap="round"/>`
-      : `<path d="M28.5 46.5 Q34 52 39.5 46.5" fill="none" stroke="#9A3412" stroke-width="2.2" stroke-linecap="round"/>`;
+    expression === 'excited'
+      ? `<path d="M28.5 46 Q34 54.5 39.5 46 Z" fill="#FB7185" stroke="#9A3412" stroke-width="1.8"/>`
+      : expression === 'worried'
+        ? `<path d="M29.5 49 Q34 45.5 38.5 49" fill="none" stroke="#9A3412" stroke-width="2.1" stroke-linecap="round"/>`
+        : expression === 'angry'
+          ? `<path d="M29 48.5 L39 48.5" fill="none" stroke="#9A3412" stroke-width="2.2" stroke-linecap="round"/>`
+          : expression === 'smug'
+            ? `<path d="M29 47.5 Q35 51.5 40.5 45.5" fill="none" stroke="#9A3412" stroke-width="2.2" stroke-linecap="round"/>`
+            : avatarVariant === 'chu_tu'
+              ? `<path d="M30 47 Q34 50 38 47" fill="none" stroke="#9A3412" stroke-width="2" stroke-linecap="round"/>`
+              : `<path d="M28.5 46.5 Q34 52 39.5 46.5" fill="none" stroke="#9A3412" stroke-width="2.2" stroke-linecap="round"/>`;
 
   return `
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 68 68" width="${size}" height="${size}">

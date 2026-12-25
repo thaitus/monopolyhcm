@@ -760,3 +760,58 @@ body {
 .hidden {
   display: none !important;
 }
+
+/* Phần tối thiểu cho AI và bong bóng thoại */
+.badge-ai {
+  background: #e0e7ff;
+  color: #3730a3;
+  border: 1.5px solid #818cf8;
+  margin-left: 4px;
+}
+
+.ai-speech-bubble {
+  position: relative;
+  background: #fffbeb;
+  border: 2px solid #f59e0b;
+  border-radius: 12px;
+  padding: 6px 11px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #78350f;
+  line-height: 1.3;
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
+}
+
+.ai-speech-bubble::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 30px;
+  width: 10px;
+  height: 10px;
+  background: #fffbeb;
+  border-left: 2px solid #f59e0b;
+  border-top: 2px solid #f59e0b;
+  transform: rotate(45deg);
+}
+
+.setup-ai-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.setup-ai-select {
+  font-family: var(--font-main);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border: 1.8px solid #94a3b8;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+}

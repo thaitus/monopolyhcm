@@ -1,12 +1,12 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Giai đoạn 2 (bàn cờ, quân cờ, xúc xắc, chơi 4 người trên 1 máy) đã đạt, đã được duyệt, commit và push. Chưa bắt đầu Giai đoạn 3.
+Giai đoạn 3 (AI và 3 tính cách) đã đạt, đã được duyệt, commit và push. Chưa bắt đầu Giai đoạn 4.
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
 - [x] 2. Bàn cờ, quân cờ, xúc xắc, 4 người 1 máy (54/54 test đạt, build đạt — ĐẠT)
-- [ ] 3. AI và 3 tính cách
+- [x] 3. AI và 3 tính cách (Khó vs Dễ 70,57%, Khó vs Thường 55,15% trên seed mới, build đạt — ĐẠT)
 - [ ] 4. Đấu giá, đổi đất, thế chấp, phá sản trên UI
 - [ ] 5. Sự kiện, kỹ năng, thẻ mưu kế (duyệt bảng kỹ năng trước)
 - [ ] 6. Lưu game, chiến dịch, mở khóa (duyệt luật 4 chương trước)
@@ -35,4 +35,18 @@ Giai đoạn 2 (bàn cờ, quân cờ, xúc xắc, chơi 4 người trên 1 máy
 - `src/core/` không bị chỉnh sửa, vẫn là TypeScript thuần không import Phaser hay DOM.
 - Lớp `#stage` kích thước chuẩn `1920×1080` co giãn bằng CSS `transform: scale(...)` khớp 1:1 với canvas Phaser `1920×1080`, luôn giữ tỉ lệ 16:9.
 - Có sẵn modal tối thiểu cho đấu giá & nợ/phá sản để chơi 4 người trên 1 máy không bị kẹt; Giai đoạn 4 sẽ hoàn thiện UX đầy đủ (bao gồm đổi đất).
-- Giai đoạn 2 đã được duyệt, commit và push. Chờ lệnh bắt đầu Giai đoạn 3 (AI và 3 tính cách).
+- Giai đoạn 2 đã được duyệt, commit và push.
+- Đã hoàn tất mã nguồn Giai đoạn 3: `src/data/aiProfiles.ts`, `src/ai/{valuation,dialogue,engine,simulator,index}.ts`, tích hợp tối thiểu AI/thoại/biểu cảm trong `src/assets/svgs.ts`, `src/game/controller.ts`, `src/ui/hud.ts`, `src/ui/styles.css`, cùng `tests/ai.test.ts` và `tests/aiSimulation.test.ts`.
+- `src/core/` không bị chỉnh sửa; AI chỉ đọc trạng thái công khai (không xem thẻ úp hay `state.rng`), dùng PRNG riêng có seed và gọi chung `validateAction`/`applyAction`.
+- Kết quả sau 2 lần chỉnh `AI_DIFFICULTIES` trong `src/data/aiProfiles.ts` (không gian lận, không sửa `src/core/`):
+  - **2 Khó vs 2 Dễ (1.000 ván, xoay ghế & tính cách):** hoàn tất 973, hòa 27, lỗi 0, TB 72,14 vòng (ván kết thúc 60,27); **Khó 606/973 (62,28% — ĐẠT ≥60%)**, Dễ 367/973 (37,72%).
+  - **2 Khó vs 2 Thường (1.000 ván, xoay ghế & tính cách):** hoàn tất 946, hòa 54, lỗi 0, TB 87,45 vòng (ván kết thúc 63,90); Khó 454/946 (47,99%), Thường 492/946 (52,01%). (Nguyên nhân: cùng logic `src/ai/engine.ts`, việc `blockAwareness` và `tradeProposalChance` cao hơn khiến Khó đôi lúc chi đậm ở đấu giá chặn ô hoặc mời đổi đôi bên cùng đủ bộ giúp Thường hưởng lợi.)
+  - **3 tính cách mức Thường (1.000 ván):** hoàn tất 969, hòa 31, lỗi 0, TB 75,16 vòng (ván kết thúc 61,57); tỉ trọng thắng: Cô Sáu 33,44% (324/1334), Chú Tư 31,27% (303/1333), Anh Bảy 35,29% (342/1333); ghế [0..3]: [239, 243, 233, 254].
+- Đã áp dụng lần chỉnh cuối (phương án B) trong `src/ai/engine.ts` (`src/core/` giữ nguyên, không gian lận):
+  - Chỉ giữ luật "đối thủ không được lợi hơn mình" (`relativeAdvantage >= 0`) khi đối tác đang dẫn đầu về tổng tài sản (`isNetWorthLeader`).
+  - Với người không dẫn đầu: AI Khó được đổi đôi bên cùng có lợi (ưu tiên khi giúp chính mình đủ nhóm màu).
+  - Đấu giá ô giúp chính mình đủ nhóm: được trả cao hơn (lên tới `min(hardCap, 2.25 * basePrice)`), vẫn giữ đủ `reserveCash`.
+- Kiểm tra bằng **bộ seed mới chưa từng dùng** (`7700001`, `7800001`, 1.000 ván/cặp, tối đa 500 vòng):
+  - **2 Khó vs 2 Dễ (`7700001`):** hoàn tất 999, hòa 1, lỗi 0, TB 57,19 vòng (ván kết thúc 56,75); **Khó `705/999` (70,57% — ĐẠT ≥ 60%)**, Dễ `294/999` (29,43%).
+  - **2 Khó vs 2 Thường (`7800001`):** hoàn tất 990, hòa 10, lỗi 0, TB 62,49 vòng (ván kết thúc 58,07); **Khó `546/990` (55,15% — ĐẠT ≥ 55%)**, Thường `444/990` (44,85%).
+- `tests/ai.test.ts`, `tests/aiSimulation.test.ts`, `tests/aiDifficultySimulation.test.ts`, `tests/aiDifficultyHoldout.test.ts` và `npm run build` đều đạt. Giai đoạn 3 đã được duyệt, commit và push. Chưa bắt đầu Giai đoạn 4.

@@ -1,0 +1,376 @@
+import {
+  AI_PERSONALITY_IDS,
+  AI_PROFILES,
+  AI_TUNING,
+  type AiDifficulty,
+  type AiPersonalityId,
+} from '../data';
+import {
+  applyAction,
+  createGame,
+  createRngState,
+  getDecisionPlayerId,
+} from '../core';
+import { chooseAiAction, type AiAgentConfig, type AiTurnMemory } from './engine';
+
+export interface SimulationOptions {
+  games?: number;
+  baseSeed?: number;
+  difficulty?: AiDifficulty;
+  maxRounds?: number;
+  maxStepsPerGame?: number;
+  /** Nếu truyền vào 3 hoặc 4 tính cách sẽ dùng cố định (vẫn xoay vòng chỗ ngồi). */
+  fixedLineup?: readonly AiPersonalityId[];
+}
+
+export interface PersonalityStats {
+  personality: AiPersonalityId;
+  displayName: string;
+  appearances: number;
+  wins: number;
+  winRatePerGame: number;
+  winShare: number;
+}
+
+export interface SimulationResult {
+  totalGames: number;
+  finishedGames: number;
+  drawGames: number;
+  errorGames: number;
+  averageRounds: number;
+  averageRoundsFinishedOnly: number;
+  minRounds: number;
+  maxRounds: number;
+  totalSteps: number;
+  byPersonality: Record<AiPersonalityId, PersonalityStats>;
+  winsBySeat: number[];
+}
+
+/**
+ * Chạy mô phỏng AI đấu AI (mặc định 1.000 ván, tối đa 500 vòng/ván -> quá thì hòa).
+ * Xoay vòng vị trí ngồi và luân phiên suất thứ 4 giữa 3 tính cách để không thiên vị lượt đi đầu.
+ */
+export function simulateAiMatches(options: SimulationOptions = {}): SimulationResult {
+  const totalGames = options.games ?? 1000;
+  const baseSeed = options.baseSeed ?? 20260301;
+  const difficulty: AiDifficulty = options.difficulty ?? 'normal';
+  const maxRounds = options.maxRounds ?? AI_TUNING.simulationMaxRounds;
+  const maxStepsPerGame = options.maxStepsPerGame ?? AI_TUNING.simulationMaxStepsPerGame;
+
+  const appearances: Record<AiPersonalityId, number> = {
+    co_sau: 0,
+    chu_tu: 0,
+    anh_bay: 0,
+  };
+  const wins: Record<AiPersonalityId, number> = {
+    co_sau: 0,
+    chu_tu: 0,
+    anh_bay: 0,
+  };
+  const winsBySeat: number[] = [0, 0, 0, 0];
+
+  let finishedGames = 0;
+  let drawGames = 0;
+  let errorGames = 0;
+  let sumRoundsAll = 0;
+  let sumRoundsFinished = 0;
+  let minRounds = Number.POSITIVE_INFINITY;
+  let maxRoundsObserved = 0;
+  let totalSteps = 0;
+
+  for (let gameIdx = 0; gameIdx < totalGames; gameIdx += 1) {
+    // Luân phiên suất thứ 4 đều giữa 3 tính cách và xoay ghế mỗi ván
+    const rawLineup: AiPersonalityId[] = options.fixedLineup
+      ? [...options.fixedLineup]
+      : [
+          AI_PERSONALITY_IDS[0],
+          AI_PERSONALITY_IDS[1],
+          AI_PERSONALITY_IDS[2],
+          AI_PERSONALITY_IDS[gameIdx % AI_PERSONALITY_IDS.length],
+        ];
+
+    const seatShift = gameIdx % rawLineup.length;
+    const lineup: AiPersonalityId[] = rawLineup.map(
+      (_, idx) => rawLineup[(idx + seatShift) % rawLineup.length],
+    );
+
+    const agents: AiAgentConfig[] = lineup.map((personality) => ({
+      personality,
+      difficulty,
+    }));
+
+    for (const p of lineup) {
+      appearances[p] += 1;
+    }
+
+    let state = createGame({
+      seed: baseSeed + gameIdx * 97,
+      players: lineup.map((p, idx) => ({
+        name: `${AI_PROFILES[p].displayName} #${idx + 1}`,
+      })),
+    });
+
+    const memories: (AiTurnMemory | undefined)[] = lineup.map(() => undefined);
+    let aiRng = createRngState(baseSeed + 777777 + gameIdx * 131);
+
+    let steps = 0;
+    let gameErrored = false;
+
+    while (state.phase !== 'game_over' && state.round <= maxRounds && steps < maxStepsPerGame) {
+      const decisionId = getDecisionPlayerId(state);
+      if (decisionId === null) {
+        gameErrored = true;
+        break;
+      }
+
+      const decision = chooseAiAction(state, decisionId, agents[decisionId], aiRng, memories[decisionId]);
+      aiRng = decision.rng;
+      memories[decisionId] = decision.memory;
+
+      const applied = applyAction(state, decisionId, decision.action);
+      if (!applied.ok) {
+        gameErrored = true;
+        break;
+      }
+
+      state = applied.state;
+      steps += 1;
+      totalSteps += 1;
+    }
+
+    const roundsPlayed = Math.min(state.round, maxRounds);
+    sumRoundsAll += roundsPlayed;
+    minRounds = Math.min(minRounds, roundsPlayed);
+    maxRoundsObserved = Math.max(maxRoundsObserved, roundsPlayed);
+
+    if (gameErrored || steps >= maxStepsPerGame) {
+      errorGames += 1;
+    } else if (state.phase === 'game_over' && state.winnerId !== null) {
+      finishedGames += 1;
+      sumRoundsFinished += roundsPlayed;
+      const winPersonality = lineup[state.winnerId];
+      wins[winPersonality] += 1;
+      winsBySeat[state.winnerId] = (winsBySeat[state.winnerId] ?? 0) + 1;
+    } else {
+      drawGames += 1;
+    }
+  }
+
+  const byPersonality = {} as Record<AiPersonalityId, PersonalityStats>;
+  for (const id of AI_PERSONALITY_IDS) {
+    byPersonality[id] = {
+      personality: id,
+      displayName: AI_PROFILES[id].displayName,
+      appearances: appearances[id],
+      wins: wins[id],
+      winRatePerGame: appearances[id] > 0 ? wins[id] / appearances[id] : 0,
+      winShare: finishedGames > 0 ? wins[id] / finishedGames : 0,
+    };
+  }
+
+  return {
+    totalGames,
+    finishedGames,
+    drawGames,
+    errorGames,
+    averageRounds: totalGames > 0 ? sumRoundsAll / totalGames : 0,
+    averageRoundsFinishedOnly: finishedGames > 0 ? sumRoundsFinished / finishedGames : 0,
+    minRounds: Number.isFinite(minRounds) ? minRounds : 0,
+    maxRounds: maxRoundsObserved,
+    totalSteps,
+    byPersonality,
+    winsBySeat,
+  };
+}
+
+export interface DifficultyMatchupOptions {
+  games?: number;
+  baseSeed?: number;
+  highDifficulty: AiDifficulty;
+  lowDifficulty: AiDifficulty;
+  maxRounds?: number;
+  maxStepsPerGame?: number;
+}
+
+export interface DifficultyMatchupResult {
+  totalGames: number;
+  finishedGames: number;
+  drawGames: number;
+  errorGames: number;
+  highDifficulty: AiDifficulty;
+  lowDifficulty: AiDifficulty;
+  highWins: number;
+  lowWins: number;
+  highWinShare: number;
+  lowWinShare: number;
+  averageRounds: number;
+  averageRoundsFinishedOnly: number;
+  highSeatAppearances: number[];
+  lowSeatAppearances: number[];
+  highPersonalityAppearances: Record<AiPersonalityId, number>;
+  lowPersonalityAppearances: Record<AiPersonalityId, number>;
+  highWinsByPersonality: Record<AiPersonalityId, number>;
+  lowWinsByPersonality: Record<AiPersonalityId, number>;
+}
+
+const HARD_SEAT_PAIRS: readonly (readonly [number, number])[] = [
+  [0, 1],
+  [0, 2],
+  [0, 3],
+  [1, 2],
+  [1, 3],
+  [2, 3],
+];
+
+/**
+ * Mô phỏng đối đầu 2 AI mức cao vs 2 AI mức thấp.
+ * Xoay đều 6 tổ hợp cặp ghế (mỗi ghế 50/50) và xoay vòng 3 tính cách đều cho cả hai phe.
+ */
+export function simulateDifficultyMatchup(
+  options: DifficultyMatchupOptions,
+): DifficultyMatchupResult {
+  const totalGames = options.games ?? 1000;
+  const baseSeed = options.baseSeed ?? 20260399;
+  const maxRounds = options.maxRounds ?? AI_TUNING.simulationMaxRounds;
+  const maxStepsPerGame = options.maxStepsPerGame ?? AI_TUNING.simulationMaxStepsPerGame;
+  const { highDifficulty, lowDifficulty } = options;
+
+  let finishedGames = 0;
+  let drawGames = 0;
+  let errorGames = 0;
+  let highWins = 0;
+  let lowWins = 0;
+  let sumRoundsAll = 0;
+  let sumRoundsFinished = 0;
+
+  const highSeatAppearances = [0, 0, 0, 0];
+  const lowSeatAppearances = [0, 0, 0, 0];
+  const highPersonalityAppearances: Record<AiPersonalityId, number> = {
+    co_sau: 0,
+    chu_tu: 0,
+    anh_bay: 0,
+  };
+  const lowPersonalityAppearances: Record<AiPersonalityId, number> = {
+    co_sau: 0,
+    chu_tu: 0,
+    anh_bay: 0,
+  };
+  const highWinsByPersonality: Record<AiPersonalityId, number> = {
+    co_sau: 0,
+    chu_tu: 0,
+    anh_bay: 0,
+  };
+  const lowWinsByPersonality: Record<AiPersonalityId, number> = {
+    co_sau: 0,
+    chu_tu: 0,
+    anh_bay: 0,
+  };
+
+  for (let gameIdx = 0; gameIdx < totalGames; gameIdx += 1) {
+    const rawLineup: AiPersonalityId[] = [
+      AI_PERSONALITY_IDS[0],
+      AI_PERSONALITY_IDS[1],
+      AI_PERSONALITY_IDS[2],
+      AI_PERSONALITY_IDS[gameIdx % AI_PERSONALITY_IDS.length],
+    ];
+    const seatShift = Math.floor(gameIdx / 6) % 4;
+    const lineup: AiPersonalityId[] = rawLineup.map(
+      (_, idx) => rawLineup[(idx + seatShift) % 4],
+    );
+
+    const pair = HARD_SEAT_PAIRS[gameIdx % HARD_SEAT_PAIRS.length];
+    const difficulties: AiDifficulty[] = [0, 1, 2, 3].map((seat) =>
+      seat === pair[0] || seat === pair[1] ? highDifficulty : lowDifficulty,
+    );
+
+    for (let seat = 0; seat < 4; seat += 1) {
+      if (difficulties[seat] === highDifficulty) {
+        highSeatAppearances[seat] += 1;
+        highPersonalityAppearances[lineup[seat]] += 1;
+      } else {
+        lowSeatAppearances[seat] += 1;
+        lowPersonalityAppearances[lineup[seat]] += 1;
+      }
+    }
+
+    const agents: AiAgentConfig[] = lineup.map((personality, seat) => ({
+      personality,
+      difficulty: difficulties[seat],
+    }));
+
+    let state = createGame({
+      seed: baseSeed + gameIdx * 101,
+      players: lineup.map((p, idx) => ({
+        name: `${AI_PROFILES[p].displayName} (${difficulties[idx]}) #${idx + 1}`,
+      })),
+    });
+
+    const memories: (AiTurnMemory | undefined)[] = lineup.map(() => undefined);
+    let aiRng = createRngState(baseSeed + 555555 + gameIdx * 137);
+    let steps = 0;
+    let gameErrored = false;
+
+    while (state.phase !== 'game_over' && state.round <= maxRounds && steps < maxStepsPerGame) {
+      const decisionId = getDecisionPlayerId(state);
+      if (decisionId === null) {
+        gameErrored = true;
+        break;
+      }
+
+      const decision = chooseAiAction(state, decisionId, agents[decisionId], aiRng, memories[decisionId]);
+      aiRng = decision.rng;
+      memories[decisionId] = decision.memory;
+
+      const applied = applyAction(state, decisionId, decision.action);
+      if (!applied.ok) {
+        gameErrored = true;
+        break;
+      }
+
+      state = applied.state;
+      steps += 1;
+    }
+
+    const roundsPlayed = Math.min(state.round, maxRounds);
+    sumRoundsAll += roundsPlayed;
+
+    if (gameErrored || steps >= maxStepsPerGame) {
+      errorGames += 1;
+    } else if (state.phase === 'game_over' && state.winnerId !== null) {
+      finishedGames += 1;
+      sumRoundsFinished += roundsPlayed;
+      const winSeat = state.winnerId;
+      const winPersonality = lineup[winSeat];
+      if (difficulties[winSeat] === highDifficulty) {
+        highWins += 1;
+        highWinsByPersonality[winPersonality] += 1;
+      } else {
+        lowWins += 1;
+        lowWinsByPersonality[winPersonality] += 1;
+      }
+    } else {
+      drawGames += 1;
+    }
+  }
+
+  return {
+    totalGames,
+    finishedGames,
+    drawGames,
+    errorGames,
+    highDifficulty,
+    lowDifficulty,
+    highWins,
+    lowWins,
+    highWinShare: finishedGames > 0 ? highWins / finishedGames : 0,
+    lowWinShare: finishedGames > 0 ? lowWins / finishedGames : 0,
+    averageRounds: totalGames > 0 ? sumRoundsAll / totalGames : 0,
+    averageRoundsFinishedOnly: finishedGames > 0 ? sumRoundsFinished / finishedGames : 0,
+    highSeatAppearances,
+    lowSeatAppearances,
+    highPersonalityAppearances,
+    lowPersonalityAppearances,
+    highWinsByPersonality,
+    lowWinsByPersonality,
+  };
+}

@@ -1,8 +1,12 @@
 import {
+  AI_DIFFICULTIES,
   BOARD_TILES,
   DEFAULT_CHARACTERS,
   GAME_RULES,
   PROPERTY_GROUPS,
+  type AiDifficulty,
+  type AiExpression,
+  type AiPersonalityId,
   type CharacterConfig,
   type TileConfig,
 } from '../data';
@@ -25,9 +29,21 @@ import {
 } from '../core';
 import { buildCharacterSvg, svgToDataUri } from '../assets/svgs';
 
+export interface AiSlotConfig {
+  isAi: boolean;
+  personality: AiPersonalityId;
+  difficulty: AiDifficulty;
+}
+
+export interface AiSpeechState {
+  text: string;
+  expression: AiExpression;
+}
+
 export interface StartGamePayload {
   names: string[];
   seed: number;
+  slots: AiSlotConfig[];
 }
 
 export interface HudCallbacks {
@@ -69,6 +85,7 @@ export class HudOverlay {
   private callbacks: HudCallbacks;
   private characters: readonly CharacterConfig[] = DEFAULT_CHARACTERS;
   private avatarUris: string[];
+  private expressionAvatarUris: Record<AiExpression, string>[];
 
   private leftCol!: HTMLElement;
   private rightCol!: HTMLElement;
@@ -85,7 +102,15 @@ export class HudOverlay {
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
     this.callbacks = callbacks;
-    this.avatarUris = this.characters.map((c) => svgToDataUri(buildCharacterSvg(c, 84)));
+    const expressions: AiExpression[] = ['neutral', 'happy', 'smug', 'worried', 'angry', 'excited'];
+    this.expressionAvatarUris = this.characters.map((c) => {
+      const map = {} as Record<AiExpression, string>;
+      for (const expr of expressions) {
+        map[expr] = svgToDataUri(buildCharacterSvg(c, 84, expr));
+      }
+      return map;
+    });
+    this.avatarUris = this.expressionAvatarUris.map((m) => m.neutral);
     this.buildShell();
   }
 
@@ -130,6 +155,7 @@ export class HudOverlay {
 
   showSetupModal(): void {
     const defaultSeed = Math.floor(100000 + Math.random() * 899999);
+    const defaultPersonalities: AiPersonalityId[] = ['co_sau', 'co_sau', 'chu_tu', 'anh_bay'];
     const cardsHtml = this.characters
       .map(
         (ch, idx) => `
@@ -144,6 +170,17 @@ export class HudOverlay {
                 maxlength="22"
                 value="${escapeHtml(ch.defaultName)}"
               />
+              <div class="setup-ai-controls">
+                <select class="setup-ai-select" id="player-type-${idx}">
+                  <option value="human" ${idx === 0 ? 'selected' : ''}>Người chơi</option>
+                  <option value="ai" ${idx > 0 ? 'selected' : ''}>AI (${escapeHtml(defaultPersonalities[idx] === 'co_sau' ? 'Cô Sáu' : defaultPersonalities[idx] === 'chu_tu' ? 'Chú Tư' : 'Anh Bảy')})</option>
+                </select>
+                <select class="setup-ai-select" id="player-diff-${idx}" ${idx === 0 ? 'disabled' : ''}>
+                  <option value="easy">Dễ</option>
+                  <option value="normal" selected>Thường</option>
+                  <option value="hard">Khó</option>
+                </select>
+              </div>
             </div>
           </div>
         `,
@@ -154,7 +191,7 @@ export class HudOverlay {
       <div class="modal-backdrop hud-interactive">
         <div class="modal-card wide">
           <h1 class="modal-title">🏙️ Trùm Phố Sài Gòn</h1>
-          <p class="modal-subtitle">Giai đoạn 2 • Chơi 4 người trên cùng một máy (tiền mặt khởi đầu 1.500 triệu)</p>
+          <p class="modal-subtitle">Giai đoạn 3 • 1 người chơi đấu 3 AI (hoặc tùy chỉnh người / AI)</p>
 
           <div class="setup-grid">
             ${cardsHtml}
@@ -175,6 +212,14 @@ export class HudOverlay {
       </div>
     `;
 
+    this.characters.forEach((_, idx) => {
+      const typeSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-type-${idx}`);
+      const diffSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-diff-${idx}`);
+      typeSel?.addEventListener('change', () => {
+        if (diffSel) diffSel.disabled = typeSel.value !== 'ai';
+      });
+    });
+
     const seedInput = this.modalHost.querySelector<HTMLInputElement>('#setup-seed-input')!;
     this.modalHost.querySelector('#btn-random-seed')?.addEventListener('click', () => {
       seedInput.value = String(Math.floor(100000 + Math.random() * 899999));
@@ -186,11 +231,20 @@ export class HudOverlay {
         const value = input?.value.trim() ?? '';
         return value || ch.defaultName;
       });
+      const slots: AiSlotConfig[] = this.characters.map((_, idx) => {
+        const typeSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-type-${idx}`);
+        const diffSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-diff-${idx}`);
+        return {
+          isAi: typeSel?.value === 'ai',
+          personality: defaultPersonalities[idx],
+          difficulty: (diffSel?.value as AiDifficulty) ?? 'normal',
+        };
+      });
       const parsedSeed = Number(seedInput.value);
       const seed = Number.isFinite(parsedSeed) ? Math.floor(Math.abs(parsedSeed)) : defaultSeed;
       this.modalHost.innerHTML = '';
       this.lastLogLength = 0;
-      this.callbacks.onStartGame({ names, seed });
+      this.callbacks.onStartGame({ names, seed, slots });
     });
   }
 
@@ -201,19 +255,29 @@ export class HudOverlay {
       errorMessage: string | null;
       selectedTileIndex: number | null;
       activeCardToastId: string | null;
+      playerConfigs?: AiSlotConfig[];
+      aiSpeech?: Record<number, AiSpeechState | undefined>;
     },
   ): void {
     const decisionPlayerId = getDecisionPlayerId(state);
+    const configs = options.playerConfigs ?? [];
+    const speechMap = options.aiSpeech ?? {};
+    const isAiTurn = decisionPlayerId !== null && Boolean(configs[decisionPlayerId]?.isAi);
 
-    this.renderSideColumns(state, decisionPlayerId);
+    this.renderSideColumns(state, decisionPlayerId, configs, speechMap);
     this.renderLog(state);
-    this.renderActionBar(state, decisionPlayerId, options.busy, options.errorMessage);
+    this.renderActionBar(state, decisionPlayerId, options.busy || isAiTurn, options.errorMessage, isAiTurn);
     this.renderCardToast(options.activeCardToastId);
-    this.renderTileDrawer(state, decisionPlayerId, options.selectedTileIndex, options.busy);
-    this.renderPhaseModals(state, decisionPlayerId, options.busy);
+    this.renderTileDrawer(state, decisionPlayerId, options.selectedTileIndex, options.busy || isAiTurn);
+    this.renderPhaseModals(state, decisionPlayerId, options.busy || isAiTurn);
   }
 
-  private renderSideColumns(state: GameState, decisionPlayerId: number | null): void {
+  private renderSideColumns(
+    state: GameState,
+    decisionPlayerId: number | null,
+    configs: AiSlotConfig[],
+    speechMap: Record<number, AiSpeechState | undefined>,
+  ): void {
     const leftHeader = `
       <div class="side-header hud-interactive">
         <div class="game-meta-row">
@@ -235,13 +299,13 @@ export class HudOverlay {
 
     this.leftCol.innerHTML =
       leftHeader +
-      this.renderPlayerCard(state, 0, decisionPlayerId) +
-      this.renderPlayerCard(state, 1, decisionPlayerId);
+      this.renderPlayerCard(state, 0, decisionPlayerId, configs[0], speechMap[0]) +
+      this.renderPlayerCard(state, 1, decisionPlayerId, configs[1], speechMap[1]);
 
     this.rightCol.innerHTML =
       rightHeader +
-      this.renderPlayerCard(state, 2, decisionPlayerId) +
-      this.renderPlayerCard(state, 3, decisionPlayerId);
+      this.renderPlayerCard(state, 2, decisionPlayerId, configs[2], speechMap[2]) +
+      this.renderPlayerCard(state, 3, decisionPlayerId, configs[3], speechMap[3]);
 
     this.leftCol.querySelector('#btn-new-game')?.addEventListener('click', () => {
       this.callbacks.onNewGameRequest();
@@ -261,6 +325,8 @@ export class HudOverlay {
     state: GameState,
     playerId: number,
     decisionPlayerId: number | null,
+    slotConfig?: AiSlotConfig,
+    speech?: AiSpeechState,
   ): string {
     const player = state.players[playerId];
     if (!player) return '';
@@ -268,6 +334,9 @@ export class HudOverlay {
     const isActive = player.id === decisionPlayerId && state.phase !== 'game_over';
     const tile = getTile(player.position);
     const netWorth = calculateNetWorth(state, player.id);
+    const expression: AiExpression = speech?.expression ?? 'neutral';
+    const avatarSrc =
+      this.expressionAvatarUris[playerId]?.[expression] ?? this.avatarUris[playerId];
 
     const ownedTiles = BOARD_TILES.filter(
       (t) => isPurchasableTile(t) && state.properties[t.index]?.ownerId === player.id,
@@ -278,6 +347,11 @@ export class HudOverlay {
       badges.push('<span class="player-badge badge-bankrupt">PHÁ SẢN</span>');
     } else if (isActive) {
       badges.push('<span class="player-badge badge-turn">ĐANG TỚI LƯỢT</span>');
+    }
+    if (slotConfig?.isAi) {
+      badges.push(
+        `<span class="player-badge badge-ai">AI • ${AI_DIFFICULTIES[slotConfig.difficulty].label}</span>`,
+      );
     }
     if (player.inJail && !player.bankrupt) {
       badges.push(
@@ -315,11 +389,15 @@ export class HudOverlay {
             })
             .join('');
 
+    const speechHtml = speech?.text
+      ? `<div class="ai-speech-bubble">“${escapeHtml(speech.text)}”</div>`
+      : '';
+
     return `
       <div class="player-card hud-interactive ${isActive ? 'active' : ''} ${player.bankrupt ? 'bankrupt' : ''}">
         <div class="player-top">
           <div class="player-avatar" style="border-color:${ch.color};">
-            <img src="${this.avatarUris[playerId]}" alt="${escapeHtml(player.name)}" />
+            <img src="${avatarSrc}" alt="${escapeHtml(player.name)}" />
           </div>
           <div class="player-title-wrap">
             <div class="player-name" style="color:${ch.color};">${escapeHtml(player.name)}</div>
@@ -327,6 +405,7 @@ export class HudOverlay {
             <div>${badges.join(' ')}</div>
           </div>
         </div>
+        ${speechHtml}
 
         <div class="player-stats">
           <div class="stat-box">
@@ -371,6 +450,7 @@ export class HudOverlay {
     decisionPlayerId: number | null,
     busy: boolean,
     errorMessage: string | null,
+    isAiTurn = false,
   ): void {
     const phaseLabels: Record<GameState['phase'], string> = {
       pre_roll: 'Trước khi đổ xúc xắc',
@@ -389,7 +469,7 @@ export class HudOverlay {
     const playerColor = player ? this.characters[player.id]?.color ?? '#0f172a' : '#0f172a';
 
     const statusLeft = player
-      ? `<span>Lượt của <strong style="color:${playerColor};">${escapeHtml(player.name)}</strong></span>`
+      ? `<span>Lượt của <strong style="color:${playerColor};">${escapeHtml(player.name)}</strong>${isAiTurn ? ' • 🤖 đang suy nghĩ...' : ''}</span>`
       : '<span>Ván đấu đã kết thúc</span>';
 
     const errorHtml = errorMessage
@@ -437,6 +517,15 @@ export class HudOverlay {
       html += `<span style="font-size:16px;color:#5b21b6;font-weight:800;">Đang mở bảng đấu giá ở giữa màn hình...</span>`;
     } else if (state.phase === 'debt') {
       html += `<span style="font-size:16px;color:#b91c1c;font-weight:800;">Đang mở bảng xử lý nợ...</span>`;
+    } else if (state.phase === 'trade_response' && state.pendingTrade) {
+      const offer = state.pendingTrade.offer;
+      const fromPlayer = state.players.find((p) => p.id === offer.fromPlayerId);
+      const giveNames = offer.offerTileIndices.map((i) => getTile(i).name).join(', ');
+      const reqNames = offer.requestTileIndices.map((i) => getTile(i).name).join(', ');
+      const summary = `${fromPlayer?.name ?? 'Đối thủ'} đưa [${giveNames || 'không có đất'}${offer.offerCash > 0 ? ` + ${offer.offerCash} tr` : ''}] đổi [${reqNames || 'không có đất'}${offer.requestCash > 0 ? ` + ${offer.requestCash} tr` : ''}]`;
+      html += `<span style="font-size:15px;font-weight:700;color:#0f172a;">${escapeHtml(summary)}</span>`;
+      html += `<button class="btn btn-success btn-sm" data-act="accept_trade" ${disabledAttr}>Đồng ý đổi</button>`;
+      html += `<button class="btn btn-danger btn-sm" data-act="reject_trade" ${disabledAttr}>Từ chối</button>`;
     }
 
     this.actionButtons.innerHTML = html;
@@ -451,6 +540,8 @@ export class HudOverlay {
           act === 'pay_jail_bail' ||
           act === 'buy_property' ||
           act === 'decline_property' ||
+          act === 'accept_trade' ||
+          act === 'reject_trade' ||
           act === 'end_turn'
         ) {
           this.callbacks.onAction(player.id, { type: act });

@@ -1,9 +1,28 @@
 import Phaser from 'phaser';
-import { DEFAULT_CHARACTERS } from '../data';
-import { applyAction, createGame, type GameAction, type GameState } from '../core';
+import { AI_DIFFICULTIES, DEFAULT_CHARACTERS } from '../data';
+import {
+  applyAction,
+  createGame,
+  createRngState,
+  getDecisionPlayerId,
+  type GameAction,
+  type GameState,
+  type RngState,
+} from '../core';
+import {
+  chooseAiAction,
+  detectDialogueTrigger,
+  pickAiDialogue,
+  type AiTurnMemory,
+} from '../ai';
 import { BoardScene } from './BoardScene';
 import { STAGE_HEIGHT, STAGE_WIDTH, computeStageFit } from './layout';
-import { HudOverlay, type StartGamePayload } from '../ui/hud';
+import {
+  HudOverlay,
+  type AiSlotConfig,
+  type AiSpeechState,
+  type StartGamePayload,
+} from '../ui/hud';
 
 export class GameController {
   private stageEl: HTMLElement;
@@ -19,6 +38,19 @@ export class GameController {
   private selectedTileIndex: number | null = null;
   private activeCardToastId: string | null = null;
   private cardToastTimer: number | null = null;
+  private setupOpen = true;
+
+  private playerConfigs: AiSlotConfig[] = [
+    { isAi: false, personality: 'co_sau', difficulty: 'normal' },
+    { isAi: true, personality: 'co_sau', difficulty: 'normal' },
+    { isAi: true, personality: 'chu_tu', difficulty: 'normal' },
+    { isAi: true, personality: 'anh_bay', difficulty: 'normal' },
+  ];
+  private aiRng: RngState = createRngState(991122);
+  private aiMemories: (AiTurnMemory | undefined)[] = [undefined, undefined, undefined, undefined];
+  private aiSpeech: Record<number, AiSpeechState | undefined> = {};
+  private aiTimer: number | null = null;
+  private speechTimers: Record<number, number | undefined> = {};
 
   constructor(appRoot: HTMLElement) {
     appRoot.innerHTML = `
@@ -79,7 +111,68 @@ export class GameController {
     if (this.cardToastTimer !== null) {
       window.clearTimeout(this.cardToastTimer);
     }
+    this.clearAiTimers();
     this.game.destroy(true);
+  }
+
+  private clearAiTimers(): void {
+    if (this.aiTimer !== null) {
+      window.clearTimeout(this.aiTimer);
+      this.aiTimer = null;
+    }
+    for (const timer of Object.values(this.speechTimers)) {
+      if (timer !== undefined) window.clearTimeout(timer);
+    }
+    this.speechTimers = {};
+  }
+
+  private showAiSpeech(playerId: number, speech: AiSpeechState, durationMs = 4500): void {
+    this.aiSpeech[playerId] = speech;
+    const oldTimer = this.speechTimers[playerId];
+    if (oldTimer !== undefined) {
+      window.clearTimeout(oldTimer);
+    }
+    this.speechTimers[playerId] = window.setTimeout(() => {
+      delete this.aiSpeech[playerId];
+      delete this.speechTimers[playerId];
+      this.renderHud();
+    }, durationMs);
+  }
+
+  private scheduleAiTurnIfNeeded(): void {
+    if (this.aiTimer !== null) {
+      window.clearTimeout(this.aiTimer);
+      this.aiTimer = null;
+    }
+    if (this.setupOpen || this.busy || this.state.phase === 'game_over') return;
+
+    const decisionId = getDecisionPlayerId(this.state);
+    if (decisionId === null) return;
+    const slot = this.playerConfigs[decisionId];
+    if (!slot || !slot.isAi) return;
+
+    const baseDelay = AI_DIFFICULTIES[slot.difficulty].uiDelayMs;
+    const delay =
+      this.state.phase === 'auction' || this.state.phase === 'debt'
+        ? Math.max(220, Math.round(baseDelay * 0.55))
+        : baseDelay;
+
+    this.aiTimer = window.setTimeout(() => {
+      this.aiTimer = null;
+      if (this.setupOpen || this.busy || this.state.phase === 'game_over') return;
+      const currentDecisionId = getDecisionPlayerId(this.state);
+      if (currentDecisionId !== decisionId) return;
+      const decision = chooseAiAction(
+        this.state,
+        decisionId,
+        { personality: slot.personality, difficulty: slot.difficulty },
+        this.aiRng,
+        this.aiMemories[decisionId],
+      );
+      this.aiRng = decision.rng;
+      this.aiMemories[decisionId] = decision.memory;
+      void this.handleAction(decisionId, decision.action);
+    }, delay);
   }
 
   private handleResize = (): void => {
@@ -91,6 +184,9 @@ export class GameController {
 
   private openNewGameSetup(): void {
     if (this.busy) return;
+    this.setupOpen = true;
+    this.clearAiTimers();
+    this.aiSpeech = {};
     this.selectedTileIndex = null;
     this.scene.setSelectedTile(null);
     this.dismissCardToast();
@@ -98,6 +194,12 @@ export class GameController {
   }
 
   private handleStartGame(payload: StartGamePayload): void {
+    this.setupOpen = false;
+    this.clearAiTimers();
+    this.aiSpeech = {};
+    this.aiMemories = payload.slots.map(() => undefined);
+    this.playerConfigs = payload.slots;
+    this.aiRng = createRngState(payload.seed + 991122);
     this.errorMessage = null;
     this.selectedTileIndex = null;
     this.dismissCardToast();
@@ -116,6 +218,7 @@ export class GameController {
     this.scene.setSelectedTile(null);
     this.scene.syncStateImmediate(this.state);
     this.renderHud();
+    this.scheduleAiTurnIfNeeded();
   }
 
   private handleSelectTile(tileIndex: number | null): void {
@@ -164,9 +267,33 @@ export class GameController {
     this.errorMessage = null;
     this.state = result.state;
 
-    const newCardLogged = this.state.log
-      .slice(prevLogLen)
-      .some((entry) => entry.type === 'card');
+    const newLogs = this.state.log.slice(prevLogLen);
+    const newCardLogged = newLogs.some((entry) => entry.type === 'card');
+
+    // Gợi ý câu thoại miền Nam & biểu cảm nếu người hành động là AI
+    const actorSlot = this.playerConfigs[playerId];
+    if (actorSlot?.isAi) {
+      const trigger = detectDialogueTrigger(action, prevState, this.state, playerId);
+      if (trigger) {
+        const picked = pickAiDialogue(actorSlot.personality, trigger, this.aiRng);
+        this.aiRng = picked.rng;
+        this.showAiSpeech(playerId, picked.line);
+      }
+    }
+
+    // Nếu AI khác vừa thu được tiền thuê, cho AI đó hiện câu thoại vui vẻ
+    const rentEntry = newLogs.find((entry) => entry.type === 'rent' && entry.tileIndex !== undefined);
+    if (rentEntry && rentEntry.tileIndex !== undefined) {
+      const ownerId = this.state.properties[rentEntry.tileIndex]?.ownerId;
+      if (ownerId !== null && ownerId !== undefined && ownerId !== playerId) {
+        const ownerSlot = this.playerConfigs[ownerId];
+        if (ownerSlot?.isAi) {
+          const picked = pickAiDialogue(ownerSlot.personality, 'rent_received', this.aiRng);
+          this.aiRng = picked.rng;
+          this.showAiSpeech(ownerId, picked.line);
+        }
+      }
+    }
 
     if (action.type === 'roll_dice' || (action.type === 'pay_debt' && prevState.players[playerId]?.position !== this.state.players[playerId]?.position)) {
       this.busy = true;
@@ -181,6 +308,7 @@ export class GameController {
         this.showCardToast(this.state.lastDrawnCardId);
       }
       this.renderHud();
+      this.scheduleAiTurnIfNeeded();
       return;
     }
 
@@ -190,6 +318,7 @@ export class GameController {
 
     this.scene.syncStateImmediate(this.state);
     this.renderHud();
+    this.scheduleAiTurnIfNeeded();
   }
 
   private renderHud(): void {
@@ -198,6 +327,8 @@ export class GameController {
       errorMessage: this.errorMessage,
       selectedTileIndex: this.selectedTileIndex,
       activeCardToastId: this.activeCardToastId,
+      playerConfigs: this.playerConfigs,
+      aiSpeech: this.aiSpeech,
     });
   }
 }

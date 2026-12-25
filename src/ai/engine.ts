@@ -1,0 +1,764 @@
+import {
+  AI_DIFFICULTIES,
+  AI_PROFILES,
+  AI_TUNING,
+  BOARD_TILES,
+  GAME_RULES,
+  type AiDifficulty,
+  type AiPersonalityId,
+} from '../data';
+import {
+  calculateNetWorth,
+  canBuildOnTile,
+  canMortgageTile,
+  canSellBuildingOnTile,
+  canUnmortgageTile,
+  countOwnedInGroup,
+  getMortgageValue,
+  getPropertyGroupTiles,
+  getTile,
+  getUnmortgageCost,
+  isPropertyTile,
+  isPurchasableTile,
+  nextFloat,
+  nextInt,
+  ownsFullGroup,
+  roundMoney,
+  validateAction,
+  type GameAction,
+  type GameState,
+  type RngState,
+  type TradeOffer,
+} from '../core';
+import {
+  computeReserveCash,
+  countUnownedPurchasableTiles,
+  estimateBlockDamage,
+  estimateDangerRentAhead,
+  evaluateBuildPriority,
+  evaluateTileValue,
+  evaluateTradeNetValue,
+  evaluateTradeRelativeAdvantage,
+} from './valuation';
+
+export interface AiAgentConfig {
+  personality: AiPersonalityId;
+  difficulty: AiDifficulty;
+}
+
+export interface AiTurnMemory {
+  turnKey: string;
+  actionsTaken: number;
+  tradeProposals: number;
+  mortgagedTiles: Set<number>;
+  unmortgagedTiles: Set<number>;
+  proposedTradeKeys: Set<string>;
+}
+
+export function createTurnMemory(state: GameState, playerId: number): AiTurnMemory {
+  return {
+    turnKey: `${state.round}:${state.turn}:${playerId}`,
+    actionsTaken: 0,
+    tradeProposals: 0,
+    mortgagedTiles: new Set<number>(),
+    unmortgagedTiles: new Set<number>(),
+    proposedTradeKeys: new Set<string>(),
+  };
+}
+
+export interface AiDecisionResult {
+  action: GameAction;
+  rng: RngState;
+  memory: AiTurnMemory;
+}
+
+function applyNoise(
+  value: number,
+  noiseAmplitude: number,
+  rng: RngState,
+): { value: number; rng: RngState } {
+  if (noiseAmplitude <= 0) return { value, rng };
+  const step = nextFloat(rng);
+  const factor = 1 + (step.value * 2 - 1) * noiseAmplitude;
+  return { value: value * factor, rng: step.rng };
+}
+
+function ensureValidAction(
+  state: GameState,
+  playerId: number,
+  preferred: GameAction,
+  fallback: GameAction,
+): GameAction {
+  if (validateAction(state, playerId, preferred).ok) {
+    return preferred;
+  }
+  if (validateAction(state, playerId, fallback).ok) {
+    return fallback;
+  }
+  return preferred;
+}
+
+function pickLiquidationAction(
+  state: GameState,
+  playerId: number,
+): GameAction | null {
+  // Ưu tiên 1: thế chấp đất lẻ không thuộc nhóm màu đã đủ (giá thấp / lợi ích thấp trước)
+  const ownedTiles = BOARD_TILES.filter(
+    (t) => isPurchasableTile(t) && state.properties[t.index]?.ownerId === playerId,
+  );
+
+  const mortgageCandidates = ownedTiles
+    .filter((t) => canMortgageTile(state, playerId, t.index).ok)
+    .map((t) => {
+      let penalty = 1;
+      if (isPropertyTile(t)) {
+        const groupSize = getPropertyGroupTiles(t.group).length;
+        const ownedInGroup = countOwnedInGroup(state, playerId, t.group);
+        if (ownedInGroup >= groupSize) penalty = 3.5;
+        else if (ownedInGroup > 1) penalty = AI_TUNING.breakGroupPenalty;
+      } else if (t.kind === 'station') {
+        penalty = 1.6;
+      }
+      const value = getMortgageValue(t.index);
+      return { tileIndex: t.index, score: penalty * value };
+    })
+    .sort((a, b) => a.score - b.score);
+
+  if (mortgageCandidates.length > 0) {
+    return { type: 'mortgage_property', tileIndex: mortgageCandidates[0].tileIndex };
+  }
+
+  // Ưu tiên 2: bán nhà từ nhóm có giá trị lợi nhuận thấp nhất (tôn trọng luật bán đều)
+  const sellCandidates = ownedTiles
+    .filter((t) => isPropertyTile(t) && canSellBuildingOnTile(state, playerId, t.index).ok)
+    .map((t) => ({ tileIndex: t.index, price: isPurchasableTile(t) ? t.price : 0 }))
+    .sort((a, b) => a.price - b.price);
+
+  if (sellCandidates.length > 0) {
+    return { type: 'sell_building', tileIndex: sellCandidates[0].tileIndex };
+  }
+
+  return null;
+}
+
+function getEffectiveBuildReserve(
+  config: AiAgentConfig,
+  reserveCash: number,
+  targetLevel: number,
+): number {
+  const profile = AI_PROFILES[config.personality];
+  if (config.difficulty === 'hard' && targetLevel < 3) {
+    // Mức Khó ưu tiên đẩy nhanh nhóm màu đã đủ lên mốc vàng 3 nhà (tiền thuê nhảy vọt mạnh nhất).
+    return Math.min(reserveCash, 90);
+  }
+  return Math.min(reserveCash, profile.buildReserveCash);
+}
+
+function chooseBuildAction(
+  state: GameState,
+  playerId: number,
+  config: AiAgentConfig,
+  reserveCash: number,
+): GameAction | null {
+  const profile = AI_PROFILES[config.personality];
+  const player = state.players.find((p) => p.id === playerId)!;
+
+  let bestTileIndex: number | null = null;
+  let bestScore = 0;
+
+  for (const tile of BOARD_TILES) {
+    if (!isPropertyTile(tile)) continue;
+    const prop = state.properties[tile.index];
+    if (!prop || prop.ownerId !== playerId) continue;
+    if (!canBuildOnTile(state, playerId, tile.index).ok) continue;
+
+    const currentLevel = prop.hasHotel ? 5 : prop.houses;
+    const effectiveReserve = getEffectiveBuildReserve(config, reserveCash, currentLevel);
+    if (player.cash - tile.housePrice < effectiveReserve) continue;
+
+    const score = evaluateBuildPriority(state, playerId, tile.index, profile);
+    if (score > bestScore) {
+      bestScore = score;
+      bestTileIndex = tile.index;
+    }
+  }
+
+  if (bestTileIndex !== null) {
+    return { type: 'build_house', tileIndex: bestTileIndex };
+  }
+  return null;
+}
+
+function chooseMortgageToBuildAction(
+  state: GameState,
+  playerId: number,
+  config: AiAgentConfig,
+  reserveCash: number,
+  memory: AiTurnMemory,
+): GameAction | null {
+  const profile = AI_PROFILES[config.personality];
+  const isHard = config.difficulty === 'hard';
+  if (!profile.allowMortgageToBuild && !isHard) return null;
+
+  const player = state.players.find((p) => p.id === playerId)!;
+  const targetBuildTile = BOARD_TILES.find((t) => {
+    if (!isPropertyTile(t)) return false;
+    const prop = state.properties[t.index];
+    if (!prop || prop.ownerId !== playerId) return false;
+    if (!ownsFullGroup(state, playerId, t.group)) return false;
+    if (prop.hasHotel || prop.houses >= 3) return false;
+    const needed = t.housePrice + getEffectiveBuildReserve(config, reserveCash, prop.houses);
+    return player.cash < needed;
+  });
+  if (!targetBuildTile || !isPropertyTile(targetBuildTile)) return null;
+
+  const buildProp = state.properties[targetBuildTile.index];
+  const neededCash =
+    targetBuildTile.housePrice + getEffectiveBuildReserve(config, reserveCash, buildProp.houses);
+
+  // Chỉ thế chấp khi tổng tiền sau thế chấp đủ xây ngay để tránh cầm đất vô ích.
+  const spareCandidates = BOARD_TILES.filter((t) => {
+    if (!isPurchasableTile(t)) return false;
+    if (memory.unmortgagedTiles.has(t.index)) return false;
+    if (!canMortgageTile(state, playerId, t.index).ok) return false;
+    if (isPropertyTile(t)) {
+      if (ownsFullGroup(state, playerId, t.group)) return false;
+      if (countOwnedInGroup(state, playerId, t.group) >= 2) return false;
+    } else if (t.kind === 'station') {
+      return false;
+    }
+    return true;
+  });
+
+  if (spareCandidates.length === 0) return null;
+
+  // Chọn ô lẻ đủ giúp chạm ngưỡng xây nhanh nhất (hoặc ô rẻ nhất trong nhóm lẻ)
+  const bestSpare = spareCandidates
+    .map((t) => ({ tileIndex: t.index, mortVal: getMortgageValue(t.index) }))
+    .sort((a, b) => {
+      const aCovers = player.cash + a.mortVal >= neededCash ? 0 : 1;
+      const bCovers = player.cash + b.mortVal >= neededCash ? 0 : 1;
+      if (aCovers !== bCovers) return aCovers - bCovers;
+      return a.mortVal - b.mortVal;
+    })[0];
+
+  // Nếu thế chấp tối đa 1 ô cũng không đủ xây thì không tự thế chấp lẻ tẻ
+  if (isHard && player.cash + bestSpare.mortVal < neededCash) {
+    return null;
+  }
+
+  return { type: 'mortgage_property', tileIndex: bestSpare.tileIndex };
+}
+
+function chooseUnmortgageAction(
+  state: GameState,
+  playerId: number,
+  reserveCash: number,
+  memory: AiTurnMemory,
+): GameAction | null {
+  const player = state.players.find((p) => p.id === playerId)!;
+  let bestTileIndex: number | null = null;
+  let bestPriority = -1;
+
+  for (const tile of BOARD_TILES) {
+    if (!isPurchasableTile(tile)) continue;
+    if (memory.mortgagedTiles.has(tile.index)) continue;
+    if (!canUnmortgageTile(state, playerId, tile.index).ok) continue;
+
+    const cost = getUnmortgageCost(tile.index);
+    if (player.cash - cost < reserveCash * AI_TUNING.unmortgageBufferRatio) continue;
+
+    let priority = tile.price;
+    if (isPropertyTile(tile) && ownsFullGroup(state, playerId, tile.group)) {
+      priority += 1000;
+    } else if (tile.kind === 'station') {
+      priority += 300;
+    }
+
+    if (priority > bestPriority) {
+      bestPriority = priority;
+      bestTileIndex = tile.index;
+    }
+  }
+
+  if (bestTileIndex !== null) {
+    return { type: 'unmortgage_property', tileIndex: bestTileIndex };
+  }
+  return null;
+}
+
+function isNetWorthLeader(state: GameState, targetPlayerId: number): boolean {
+  const targetWorth = calculateNetWorth(state, targetPlayerId);
+  let maxWorth = Number.NEGATIVE_INFINITY;
+  for (const p of state.players) {
+    if (p.bankrupt) continue;
+    const w = calculateNetWorth(state, p.id);
+    if (w > maxWorth) maxWorth = w;
+  }
+  return targetWorth >= maxWorth;
+}
+
+function evaluateHardTradeEligibility(
+  state: GameState,
+  playerId: number,
+  offer: TradeOffer,
+): {
+  allowed: boolean;
+  score: number;
+  adv: ReturnType<typeof evaluateTradeRelativeAdvantage>;
+} {
+  const partnerId = offer.toPlayerId === playerId ? offer.fromPlayerId : offer.toPlayerId;
+  const adv = evaluateTradeRelativeAdvantage(state, playerId, offer);
+  if (adv.myGain <= 0) {
+    return { allowed: false, score: Number.NEGATIVE_INFINITY, adv };
+  }
+
+  const partnerIsLeader = isNetWorthLeader(state, partnerId);
+  if (partnerIsLeader) {
+    // Chỉ giữ luật "đối thủ không được lợi hơn mình" khi đối tác đang dẫn đầu tổng tài sản
+    return {
+      allowed: adv.relativeAdvantage >= 0,
+      score: adv.relativeAdvantage + (adv.iGainMonopoly ? 120 : 0),
+      adv,
+    };
+  }
+
+  // Với người không dẫn đầu: được đổi đôi bên cùng có lợi, nhất là khi giúp chính mình đủ nhóm màu
+  const mutuallyBeneficial = adv.partnerGain >= 0 || adv.relativeAdvantage >= 0;
+  return {
+    allowed: mutuallyBeneficial || adv.iGainMonopoly,
+    score: adv.myGain + (adv.iGainMonopoly ? 240 : 0) - adv.partnerGain * 0.25,
+    adv,
+  };
+}
+
+function tryBuildStrategicTradeProposal(
+  state: GameState,
+  playerId: number,
+  config: AiAgentConfig,
+  reserveCash: number,
+  memory: AiTurnMemory,
+  rng: RngState,
+): { action: GameAction | null; rng: RngState } {
+  const profile = AI_PROFILES[config.personality];
+  const difficulty = AI_DIFFICULTIES[config.difficulty];
+  if (memory.tradeProposals >= AI_TUNING.maxTradeProposalsPerTurn) {
+    return { action: null, rng };
+  }
+
+  const roll = nextFloat(rng);
+  let nextRng = roll.rng;
+  if (roll.value > difficulty.tradeProposalChance) {
+    return { action: null, rng: nextRng };
+  }
+
+  const player = state.players.find((p) => p.id === playerId)!;
+  const availableCash = Math.max(0, player.cash - (config.difficulty === 'hard' ? Math.min(100, reserveCash) : reserveCash));
+
+  let bestHardOffer: TradeOffer | null = null;
+  let bestHardScore = Number.NEGATIVE_INFINITY;
+
+  const considerOffer = (offer: TradeOffer): GameAction | null => {
+    if (!validateAction(state, playerId, { type: 'propose_trade', offer }).ok) {
+      return null;
+    }
+    if (config.difficulty === 'hard') {
+      const check = evaluateHardTradeEligibility(state, playerId, offer);
+      if (check.allowed && check.score > bestHardScore) {
+        bestHardScore = check.score;
+        bestHardOffer = offer;
+      }
+      return null;
+    }
+    return { type: 'propose_trade', offer };
+  };
+
+  // Tìm ô đối thủ giữ mà AI chỉ thiếu đúng 1 ô để đủ nhóm màu
+  for (const tile of BOARD_TILES) {
+    if (!isPropertyTile(tile)) continue;
+    const prop = state.properties[tile.index];
+    if (!prop || prop.ownerId === null || prop.ownerId === playerId) continue;
+
+    const partner = state.players.find((p) => p.id === prop.ownerId);
+    if (!partner || partner.bankrupt) continue;
+
+    const groupTiles = getPropertyGroupTiles(tile.group);
+    const myOwned = countOwnedInGroup(state, playerId, tile.group);
+    if (myOwned !== groupTiles.length - 1) continue;
+
+    const key = `${partner.id}:${tile.index}`;
+    if (memory.proposedTradeKeys.has(key)) continue;
+
+    const valuation = evaluateTileValue(state, playerId, tile.index, profile, difficulty);
+    // Giá muốn mua điều chỉnh theo mức độ ép giá của tính cách (Chú Tư ép giá thấp hơn!)
+    const fairCash = roundMoney(tile.price * (1.25 / profile.tradeOfferGreed));
+    const maxCash = Math.min(availableCash, Math.max(tile.price, roundMoney(valuation.estimatedValue * 0.95)));
+
+    // Option 0 (ưu tiên cao nhất): Đổi đôi bên cùng đủ nhóm màu (phá thế bế tắc)
+    const mutualGiveTile = BOARD_TILES.find((cand) => {
+      if (!isPropertyTile(cand)) return false;
+      const candProp = state.properties[cand.index];
+      if (!candProp || candProp.ownerId !== playerId) return false;
+      if (cand.group === tile.group) return false;
+      if (ownsFullGroup(state, playerId, cand.group)) return false;
+      const pGroupSize = getPropertyGroupTiles(cand.group).length;
+      const partnerOwned = countOwnedInGroup(state, partner.id, cand.group);
+      return partnerOwned === pGroupSize - 1;
+    });
+
+    if (mutualGiveTile && isPropertyTile(mutualGiveTile)) {
+      const rawDiff = roundMoney((tile.price - mutualGiveTile.price) * (1 / profile.tradeOfferGreed));
+      const offerCash = rawDiff > 0 ? Math.min(availableCash, rawDiff) : 0;
+      const requestCash = rawDiff < 0 ? Math.min(partner.cash, -rawDiff) : 0;
+      const offer: TradeOffer = {
+        fromPlayerId: playerId,
+        toPlayerId: partner.id,
+        offerCash,
+        offerTileIndices: [mutualGiveTile.index],
+        offerJailCards: 0,
+        requestCash,
+        requestTileIndices: [tile.index],
+        requestJailCards: 0,
+      };
+      const picked = considerOffer(offer);
+      if (picked) return { action: picked, rng: nextRng };
+    }
+
+    // Option A: đổi 1 ô lẻ + tiền mặt
+    const spareTile = BOARD_TILES.find((cand) => {
+      if (!isPropertyTile(cand)) return false;
+      const candProp = state.properties[cand.index];
+      if (!candProp || candProp.ownerId !== playerId) return false;
+      if (cand.group === tile.group) return false;
+      if (ownsFullGroup(state, playerId, cand.group)) return false;
+      if (countOwnedInGroup(state, playerId, cand.group) >= 2) return false;
+      return true;
+    });
+
+    if (spareTile && isPropertyTile(spareTile)) {
+      const cashDiff = Math.max(0, Math.min(maxCash, roundMoney(fairCash - spareTile.price)));
+      const offer: TradeOffer = {
+        fromPlayerId: playerId,
+        toPlayerId: partner.id,
+        offerCash: cashDiff,
+        offerTileIndices: [spareTile.index],
+        offerJailCards: 0,
+        requestCash: 0,
+        requestTileIndices: [tile.index],
+        requestJailCards: 0,
+      };
+      const picked = considerOffer(offer);
+      if (picked) return { action: picked, rng: nextRng };
+    }
+
+    // Option B: mua thẳng bằng tiền mặt
+    if (maxCash >= fairCash && fairCash > 0) {
+      const offer: TradeOffer = {
+        fromPlayerId: playerId,
+        toPlayerId: partner.id,
+        offerCash: fairCash,
+        offerTileIndices: [],
+        offerJailCards: 0,
+        requestCash: 0,
+        requestTileIndices: [tile.index],
+        requestJailCards: 0,
+      };
+      const picked = considerOffer(offer);
+      if (picked) return { action: picked, rng: nextRng };
+    }
+
+    // Option C (chỉ mức Khó): đề nghị mua bằng tiền mặt nhỉnh hơn niêm yết (1.2x) khi đối thủ không đủ bộ,
+    // để tăng tỉ lệ đối tác đồng ý mà vẫn giữ chắc `myGain > 0 && myGain >= partnerGain`.
+    if (config.difficulty === 'hard') {
+      const cashOffer = roundMoney(tile.price * 1.2);
+      if (availableCash >= cashOffer) {
+        considerOffer({
+          fromPlayerId: playerId,
+          toPlayerId: partner.id,
+          offerCash: cashOffer,
+          offerTileIndices: [],
+          offerJailCards: 0,
+          requestCash: 0,
+          requestTileIndices: [tile.index],
+          requestJailCards: 0,
+        });
+      }
+    }
+  }
+
+  if (bestHardOffer) {
+    return { action: { type: 'propose_trade', offer: bestHardOffer }, rng: nextRng };
+  }
+
+  return { action: null, rng: nextRng };
+}
+
+/**
+ * Hàm quyết định hành động thuần cho AI.
+ * CHỈ đọc trạng thái công khai của `state` (KHÔNG đọc `state.rng` hay `state.decks`).
+ * Mọi ngẫu nhiên dùng `aiRng` riêng biệt và có seed.
+ */
+export function chooseAiAction(
+  state: GameState,
+  playerId: number,
+  config: AiAgentConfig,
+  aiRng: RngState,
+  incomingMemory?: AiTurnMemory,
+): AiDecisionResult {
+  const profile = AI_PROFILES[config.personality];
+  const difficulty = AI_DIFFICULTIES[config.difficulty];
+  const player = state.players.find((p) => p.id === playerId)!;
+
+  let rng = aiRng;
+  const currentKey = `${state.round}:${state.turn}:${playerId}`;
+  const memory: AiTurnMemory =
+    incomingMemory && incomingMemory.turnKey === currentKey
+      ? incomingMemory
+      : createTurnMemory(state, playerId);
+
+  const reserveCash = computeReserveCash(state, playerId, profile, difficulty);
+
+  // 1. Pha xử lý nợ
+  if (state.phase === 'debt') {
+    const debt = state.pendingDebts[0];
+    if (debt && player.cash >= debt.amount) {
+      return { action: { type: 'pay_debt' }, rng, memory };
+    }
+    const liquidate = pickLiquidationAction(state, playerId);
+    if (liquidate && validateAction(state, playerId, liquidate).ok) {
+      return { action: liquidate, rng, memory };
+    }
+    return { action: { type: 'declare_bankruptcy' }, rng, memory };
+  }
+
+  // 2. Pha phản hồi giao dịch đổi đất
+  if (state.phase === 'trade_response' && state.pendingTrade) {
+    if (config.difficulty === 'hard') {
+      // Mức Khó: chỉ chặn "đối thủ lợi hơn" khi đối tác đang dẫn đầu tổng tài sản;
+      // với người không dẫn đầu cho phép kèo đôi bên cùng có lợi (nhất là giúp mình đủ nhóm).
+      const check = evaluateHardTradeEligibility(state, playerId, state.pendingTrade.offer);
+      return {
+        action: check.allowed ? { type: 'accept_trade' } : { type: 'reject_trade' },
+        rng,
+        memory,
+      };
+    }
+
+    const evalRes = evaluateTradeNetValue(
+      state,
+      playerId,
+      state.pendingTrade.offer,
+      profile,
+      difficulty,
+    );
+    const noisyNet = applyNoise(evalRes.netValue, difficulty.valuationNoise * 0.6, rng);
+    rng = noisyNet.rng;
+
+    let requiredSurplus = evalRes.totalGrossValue * (profile.tradeAcceptThreshold - 1);
+    if (evalRes.gainedMonopoly && evalRes.lostMonopolyToOpponent) {
+      // Kèo đôi bên cùng đủ bộ: ưu tiên xét giá trị ròng để tránh khóa chết ván đấu
+      requiredSurplus *= 0.5;
+    } else {
+      if (evalRes.gainedMonopoly) {
+        requiredSurplus -= 65 * profile.monopolyCompletionWeight;
+      }
+      if (evalRes.lostMonopolyToOpponent) {
+        requiredSurplus += 55 * profile.opponentBlockWeight;
+      }
+    }
+
+    const action: GameAction =
+      noisyNet.value >= requiredSurplus ? { type: 'accept_trade' } : { type: 'reject_trade' };
+    return { action, rng, memory };
+  }
+
+  // 3. Pha đấu giá
+  if (state.phase === 'auction' && state.pendingAuction) {
+    const auction = state.pendingAuction;
+    const minBid = auction.highestBid + GAME_RULES.auctionMinIncrement;
+    if (player.cash < minBid) {
+      return { action: { type: 'pass_bid' }, rng, memory };
+    }
+
+    const valuation = evaluateTileValue(state, playerId, auction.tileIndex, profile, difficulty);
+    const noisyVal = applyNoise(valuation.estimatedValue, difficulty.valuationNoise, rng);
+    rng = noisyVal.rng;
+
+    const hardCap = Math.round(valuation.basePrice * AI_TUNING.auctionHardCapMultiplier);
+    let maxBid = roundMoney(noisyVal.value * profile.auctionAggression);
+    maxBid = Math.min(maxBid, hardCap);
+
+    // Chặn ô đối thủ sắp đủ bộ: không trả vượt thiệt hại nếu để đối thủ đủ nhóm,
+    // và luôn giữ đủ quỹ dự phòng an toàn
+    const isBlockOnly = valuation.blocksOpponentMonopoly && !valuation.completesOwnMonopoly;
+    if (isBlockOnly) {
+      const blockDamage = estimateBlockDamage(state, playerId, auction.tileIndex);
+      if (blockDamage > 0) {
+        maxBid = Math.min(maxBid, blockDamage);
+      }
+    }
+
+    if (config.difficulty === 'hard' && valuation.completesOwnMonopoly) {
+      // Mức Khó: ô giúp chính mình đủ nhóm được trả cao hơn, miễn vẫn giữ đủ quỹ dự phòng.
+      const ownMonopolyCap = Math.min(hardCap, roundMoney(valuation.basePrice * 2.25));
+      maxBid = Math.max(maxBid, ownMonopolyCap);
+    }
+
+    const maxAffordable =
+      isBlockOnly || (config.difficulty === 'hard' && valuation.completesOwnMonopoly)
+        ? Math.max(0, player.cash - reserveCash)
+        : valuation.completesOwnMonopoly
+          ? Math.max(0, player.cash - Math.round(reserveCash * 0.25))
+          : config.difficulty === 'hard'
+            ? Math.max(0, player.cash - Math.round(reserveCash * 0.45))
+            : Math.max(0, player.cash - Math.round(reserveCash * 0.65));
+
+    maxBid = Math.min(maxBid, maxAffordable);
+
+    if (minBid > maxBid) {
+      return { action: { type: 'pass_bid' }, rng, memory };
+    }
+
+    const stepPick = nextInt(rng, AI_TUNING.auctionStepMin, AI_TUNING.auctionStepMax);
+    rng = stepPick.rng;
+    const bidAmount = Math.min(maxBid, Math.max(minBid, auction.highestBid + stepPick.value));
+
+    return {
+      action: ensureValidAction(
+        state,
+        playerId,
+        { type: 'place_bid', amount: bidAmount },
+        { type: 'place_bid', amount: minBid },
+      ),
+      rng,
+      memory,
+    };
+  }
+
+  // 4. Pha quyết định mua đất trống
+  if (state.phase === 'buy_decision' && state.pendingBuyTileIndex !== null) {
+    const tileIndex = state.pendingBuyTileIndex;
+    const tile = getTile(tileIndex);
+    if (!isPurchasableTile(tile) || player.cash < tile.price) {
+      return { action: { type: 'decline_property' }, rng, memory };
+    }
+
+    const valuation = evaluateTileValue(state, playerId, tileIndex, profile, difficulty);
+    const noisyVal = applyNoise(valuation.estimatedValue, difficulty.valuationNoise, rng);
+    rng = noisyVal.rng;
+
+    const cashAfter = player.cash - tile.price;
+    const worthBuying =
+      config.difficulty === 'hard'
+        ? noisyVal.value >= tile.price * Math.min(profile.buyValueRatio, 0.72)
+        : noisyVal.value >= tile.price * profile.buyValueRatio;
+    const safeCash =
+      config.difficulty === 'hard'
+        ? cashAfter >= Math.min(reserveCash * 0.35, 90) ||
+          valuation.completesOwnMonopoly ||
+          valuation.blocksOpponentMonopoly
+        : cashAfter >= reserveCash * 0.45 ||
+          valuation.completesOwnMonopoly ||
+          valuation.blocksOpponentMonopoly ||
+          cashAfter >= 120;
+
+    // Anh Bảy Liều và Cô Sáu rất ít khi bỏ đất trống khi còn tiền an toàn
+    if (worthBuying && safeCash) {
+      return { action: { type: 'buy_property' }, rng, memory };
+    }
+    return { action: { type: 'decline_property' }, rng, memory };
+  }
+
+  // 5. Pha trước khi đổ xúc xắc
+  if (state.phase === 'pre_roll') {
+    if (player.inJail) {
+      const unownedRatio = countUnownedPurchasableTiles(state).ratio;
+      const boardDanger = estimateDangerRentAhead(state, playerId, 12);
+      const shouldStayInJail =
+        difficulty.useStrategicJail &&
+        unownedRatio < AI_TUNING.earlyGameUnownedRatio &&
+        boardDanger.maxRentAhead >= profile.preferredJailStayDangerRent;
+
+      if (!shouldStayInJail) {
+        if (player.jailFreeCards.length > 0) {
+          return { action: { type: 'use_jail_card' }, rng, memory };
+        }
+        if (player.cash >= GAME_RULES.jailBail + Math.round(reserveCash * 0.5)) {
+          return { action: { type: 'pay_jail_bail' }, rng, memory };
+        }
+      }
+    }
+
+    if (memory.actionsTaken < AI_TUNING.maxManagementActionsPerTurn) {
+      const buildAct = chooseBuildAction(state, playerId, config, reserveCash);
+      if (buildAct && validateAction(state, playerId, buildAct).ok) {
+        memory.actionsTaken += 1;
+        return { action: buildAct, rng, memory };
+      }
+
+      const unmortAct = chooseUnmortgageAction(state, playerId, reserveCash, memory);
+      if (unmortAct && validateAction(state, playerId, unmortAct).ok) {
+        memory.actionsTaken += 1;
+        if (unmortAct.type === 'unmortgage_property') {
+          memory.unmortgagedTiles.add(unmortAct.tileIndex);
+        }
+        return { action: unmortAct, rng, memory };
+      }
+    }
+
+    return { action: { type: 'roll_dice' }, rng, memory };
+  }
+
+  // 6. Pha sau khi đi xong
+  if (state.phase === 'post_roll') {
+    if (memory.actionsTaken < AI_TUNING.maxManagementActionsPerTurn) {
+      const buildAct = chooseBuildAction(state, playerId, config, reserveCash);
+      if (buildAct && validateAction(state, playerId, buildAct).ok) {
+        memory.actionsTaken += 1;
+        return { action: buildAct, rng, memory };
+      }
+
+      const mortBuildAct = chooseMortgageToBuildAction(state, playerId, config, reserveCash, memory);
+      if (mortBuildAct && validateAction(state, playerId, mortBuildAct).ok) {
+        memory.actionsTaken += 1;
+        if (mortBuildAct.type === 'mortgage_property') {
+          memory.mortgagedTiles.add(mortBuildAct.tileIndex);
+        }
+        return { action: mortBuildAct, rng, memory };
+      }
+
+      const unmortAct = chooseUnmortgageAction(state, playerId, reserveCash, memory);
+      if (unmortAct && validateAction(state, playerId, unmortAct).ok) {
+        memory.actionsTaken += 1;
+        if (unmortAct.type === 'unmortgage_property') {
+          memory.unmortgagedTiles.add(unmortAct.tileIndex);
+        }
+        return { action: unmortAct, rng, memory };
+      }
+
+      const tradeTry = tryBuildStrategicTradeProposal(
+        state,
+        playerId,
+        config,
+        reserveCash,
+        memory,
+        rng,
+      );
+      rng = tradeTry.rng;
+      if (tradeTry.action && tradeTry.action.type === 'propose_trade') {
+        memory.actionsTaken += 1;
+        memory.tradeProposals += 1;
+        const targetTile = tradeTry.action.offer.requestTileIndices[0];
+        memory.proposedTradeKeys.add(`${tradeTry.action.offer.toPlayerId}:${targetTile}`);
+        return { action: tradeTry.action, rng, memory };
+      }
+    }
+
+    if (state.extraRollEarned) {
+      return { action: { type: 'roll_dice' }, rng, memory };
+    }
+    return { action: { type: 'end_turn' }, rng, memory };
+  }
+
+  return { action: { type: 'end_turn' }, rng, memory };
+}

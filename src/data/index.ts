@@ -12,3 +12,18 @@ export {
 export { CHANCE_CARDS, type CardConfig, type CardEffect, type DeckType } from './chanceCards';
 export { FATE_CARDS } from './fateCards';
 export { DEFAULT_CHARACTERS, BOARD_PALETTE, type CharacterConfig } from './characters';
+export {
+  AI_PROFILES,
+  AI_DIFFICULTIES,
+  AI_PERSONALITY_IDS,
+  AI_TUNING,
+  AI_DIALOGUES,
+  TILE_LANDING_PROBABILITIES,
+  type AiPersonalityId,
+  type AiDifficulty,
+  type AiExpression,
+  type AiDialogueTrigger,
+  type AiPersonalityProfile,
+  type AiDifficultyConfig,
+  type AiDialogueLine,
+} from './aiProfiles';
