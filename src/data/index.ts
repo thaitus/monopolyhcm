@@ -11,3 +11,4 @@ export {
 } from './boardTiles';
 export { CHANCE_CARDS, type CardConfig, type CardEffect, type DeckType } from './chanceCards';
 export { FATE_CARDS } from './fateCards';
+export { DEFAULT_CHARACTERS, BOARD_PALETTE, type CharacterConfig } from './characters';

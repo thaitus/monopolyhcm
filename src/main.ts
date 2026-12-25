@@ -1,4 +1,9 @@
-// Giai đoạn 1 chỉ hoàn thiện bộ luật cốt lõi (src/core) và dữ liệu (src/data).
-// Giao diện Phaser 3 và lớp HTML/CSS sẽ được triển khai ở Giai đoạn 2.
+import './ui/styles.css';
+import { GameController } from './game/controller';
 
-export { createGame, applyAction } from './core/rules';
+const appRoot = document.getElementById('app');
+if (!appRoot) {
+  throw new Error('Không tìm thấy phần tử gốc #app để khởi động game.');
+}
+
+new GameController(appRoot);
