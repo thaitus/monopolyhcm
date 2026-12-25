@@ -27,9 +27,18 @@ import {
   type GameAction,
   type GameLogEntry,
   type GameState,
+  type TradeOffer,
 } from '../core';
 import { getCharacterPortraitSrc } from '../assets/portraits';
 import { CARD_SLOT_RECT } from '../game/layout';
+import {
+  buildAssetSummary,
+  buildAuctionViewModel,
+  buildBankruptcyPreview,
+  buildTradePreview,
+  getTileAccentColor,
+  shouldClearModalHost,
+} from './dialogModels';
 
 export interface AiSlotConfig {
   isAi: boolean;
@@ -100,6 +109,19 @@ export class HudOverlay {
 
   private lastLogLength = 0;
   private customBidAmount: number | null = null;
+  private lastAuctionKey: string | null = null;
+  private assetModalOpen = false;
+  private tradeModalOpen = false;
+  private tradeDraft: TradeOffer | null = null;
+  private bankruptcyConfirmOpen = false;
+  private setupOpen = false;
+  private modalRenderSignature = '';
+  private lastRenderContext: {
+    state: GameState;
+    decisionPlayerId: number | null;
+    busy: boolean;
+    isAiTurn: boolean;
+  } | null = null;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -158,6 +180,12 @@ export class HudOverlay {
   }
 
   showSetupModal(): void {
+    this.setupOpen = true;
+    this.assetModalOpen = false;
+    this.tradeModalOpen = false;
+    this.tradeDraft = null;
+    this.bankruptcyConfirmOpen = false;
+    this.modalRenderSignature = 'setup';
     const defaultSeed = Math.floor(100000 + Math.random() * 899999);
     const defaultPersonalities: AiPersonalityId[] = ['co_sau', 'co_sau', 'chu_tu', 'anh_bay'];
     const cardsHtml = this.characters
@@ -246,6 +274,8 @@ export class HudOverlay {
       });
       const parsedSeed = Number(seedInput.value);
       const seed = Number.isFinite(parsedSeed) ? Math.floor(Math.abs(parsedSeed)) : defaultSeed;
+      this.setupOpen = false;
+      this.modalRenderSignature = '';
       this.modalHost.innerHTML = '';
       this.lastLogLength = 0;
       this.callbacks.onStartGame({ names, seed, slots });
@@ -267,13 +297,28 @@ export class HudOverlay {
     const configs = options.playerConfigs ?? [];
     const speechMap = options.aiSpeech ?? {};
     const isAiTurn = decisionPlayerId !== null && Boolean(configs[decisionPlayerId]?.isAi);
+    this.lastRenderContext = { state, decisionPlayerId, busy: options.busy, isAiTurn };
+
+    // Khi đổi pha khỏi debt / pre_roll / post_roll, tự đóng các hộp thoại phụ
+    if (state.phase !== 'debt') {
+      this.bankruptcyConfirmOpen = false;
+    }
+    if (state.phase !== 'pre_roll' && state.phase !== 'post_roll') {
+      this.assetModalOpen = false;
+    }
+    if (state.phase !== 'pre_roll' && state.phase !== 'post_roll' && state.phase !== 'debt') {
+      this.tradeModalOpen = false;
+      this.tradeDraft = null;
+    }
 
     this.renderSideColumns(state, decisionPlayerId, configs, speechMap);
     this.renderLog(state);
     this.renderActionBar(state, decisionPlayerId, options.busy || isAiTurn, options.errorMessage, isAiTurn);
     this.renderCardToast(options.activeCardToastId);
     this.renderTileDrawer(state, decisionPlayerId, options.selectedTileIndex, options.busy || isAiTurn);
-    this.renderPhaseModals(state, decisionPlayerId, options.busy || isAiTurn);
+    if (!this.setupOpen) {
+      this.renderPhaseModals(state, decisionPlayerId, options.busy, isAiTurn);
+    }
   }
 
   private renderSideColumns(
@@ -561,6 +606,7 @@ export class HudOverlay {
     let html = '';
 
     if (state.phase === 'pre_roll') {
+      const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== player.id);
       html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>🎲 Đổ xúc xắc</button>`;
       if (player.inJail) {
         html += `<button class="btn btn-warning" data-act="pay_jail_bail" ${disabledAttr} ${player.cash < GAME_RULES.jailBail ? 'disabled' : ''}>💸 Trả ${GAME_RULES.jailBail} tr thoát kẹt</button>`;
@@ -568,36 +614,58 @@ export class HudOverlay {
           html += `<button class="btn btn-success" data-act="use_jail_card" ${disabledAttr}>🎫 Dùng thẻ thoát kẹt</button>`;
         }
       }
+      html += `
+        <div class="action-secondary-row">
+          <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>🤝 Đổi đất</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-assets" type="button" ${disabledAttr}>🏦 Thế chấp</button>
+        </div>
+      `;
     } else if (state.phase === 'buy_decision' && state.pendingBuyTileIndex !== null) {
       const tile = getTile(state.pendingBuyTileIndex);
       if (isPurchasableTile(tile)) {
         const canBuy = player.cash >= tile.price;
         html += `<button class="btn btn-success btn-lg" data-act="buy_property" ${disabledAttr} ${!canBuy ? 'disabled' : ''}>🏠 Mua ${escapeHtml(tile.name)} (${tile.price} tr)</button>`;
+        html += canBuy
+          ? `<div class="action-subnote">Được: sở hữu ô ${escapeHtml(tile.name)}. Mất: ${tile.price} tr (còn ${formatMoney(player.cash - tile.price)}).</div>`
+          : `<div class="action-subnote">Không đủ tiền mua (thiếu ${formatMoney(tile.price - player.cash)}). Bấm Bỏ qua để đấu giá.</div>`;
         html += `<button class="btn btn-warning" data-act="decline_property" ${disabledAttr}>🔨 Bỏ qua (Đấu giá)</button>`;
       }
     } else if (state.phase === 'post_roll') {
+      const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== player.id);
       if (state.extraRollEarned) {
         html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>🎲 Đổ tiếp (Ra đôi!)</button>`;
       } else {
         html += `<button class="btn btn-success btn-lg" data-act="end_turn" ${disabledAttr}>➡️ Kết thúc lượt</button>`;
       }
-      html += `<div class="action-subnote">Bấm vào ô đất sở hữu để xây nhà hoặc thế chấp.</div>`;
-    } else if (state.phase === 'auction') {
-      html += `<div class="action-subnote phase-auction">Đang mở bảng đấu giá ở giữa màn hình...</div>`;
-    } else if (state.phase === 'debt') {
-      html += `<div class="action-subnote phase-debt">Đang mở bảng xử lý nợ...</div>`;
+      html += `
+        <div class="action-secondary-row">
+          <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>🤝 Đổi đất</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-assets" type="button" ${disabledAttr}>🏦 Thế chấp</button>
+        </div>
+      `;
+      html += `<div class="action-subnote">Bấm vào ô đất sở hữu để xây nhà, hoặc mở Thế chấp / Đổi đất ở trên.</div>`;
+    } else if (state.phase === 'auction' && state.pendingAuction) {
+      const tile = getTile(state.pendingAuction.tileIndex);
+      html += `<div class="action-subnote phase-auction">🔨 Đang đấu giá <strong>${escapeHtml(tile.name)}</strong>. Xem bảng đấu giá ở giữa màn hình.</div>`;
+    } else if (state.phase === 'debt' && state.pendingDebts.length > 0) {
+      const debt = state.pendingDebts[0];
+      html += `<div class="action-subnote phase-debt">⚠️ Cần trả nợ <strong>${debt.amount} tr</strong>. Xem bảng xử lý nợ ở giữa màn hình.</div>`;
     } else if (state.phase === 'trade_response' && state.pendingTrade) {
-      const offer = state.pendingTrade.offer;
-      const fromPlayer = state.players.find((p) => p.id === offer.fromPlayerId);
-      const giveNames = offer.offerTileIndices.map((i) => getTile(i).name).join(', ');
-      const reqNames = offer.requestTileIndices.map((i) => getTile(i).name).join(', ');
-      const summary = `${fromPlayer?.name ?? 'Đối thủ'} đưa [${giveNames || 'không có đất'}${offer.offerCash > 0 ? ` + ${offer.offerCash} tr` : ''}] đổi [${reqNames || 'không có đất'}${offer.requestCash > 0 ? ` + ${offer.requestCash} tr` : ''}]`;
-      html += `<div class="action-subnote">${escapeHtml(summary)}</div>`;
-      html += `<button class="btn btn-success btn-sm" data-act="accept_trade" ${disabledAttr}>Đồng ý đổi</button>`;
-      html += `<button class="btn btn-danger btn-sm" data-act="reject_trade" ${disabledAttr}>Từ chối</button>`;
+      const fromPlayer = state.players.find((p) => p.id === state.pendingTrade!.offer.fromPlayerId);
+      html += `<div class="action-subnote phase-trade">🤝 Đề nghị đổi đất từ <strong>${escapeHtml(fromPlayer?.name ?? 'Đối thủ')}</strong> đang chờ phản hồi.</div>`;
     }
 
     this.actionButtons.innerHTML = html;
+
+    this.actionButtons.querySelector('#btn-open-trade')?.addEventListener('click', () => {
+      this.openTradeModal(state, player.id);
+    });
+    this.actionButtons.querySelector('#btn-open-assets')?.addEventListener('click', () => {
+      this.assetModalOpen = true;
+      this.tradeModalOpen = false;
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    });
 
     this.actionButtons.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -656,7 +724,10 @@ export class HudOverlay {
       selectedTileIndex === null ||
       state.phase === 'auction' ||
       state.phase === 'debt' ||
-      state.phase === 'game_over'
+      state.phase === 'trade_response' ||
+      state.phase === 'game_over' ||
+      this.assetModalOpen ||
+      this.tradeModalOpen
     ) {
       this.drawerHost.innerHTML = '';
       return;
@@ -730,6 +801,7 @@ export class HudOverlay {
       (state.phase === 'pre_roll' || state.phase === 'post_roll')
     ) {
       const btns: string[] = [];
+      const hints: string[] = [];
       if (isPropertyTile(tile)) {
         const buildCheck = canBuildOnTile(state, decisionPlayerId, tile.index);
         if (buildCheck.ok) {
@@ -737,6 +809,7 @@ export class HudOverlay {
           btns.push(
             `<button class="btn btn-success btn-sm" data-tile-act="build_house">${label} (-${tile.housePrice} tr)</button>`,
           );
+          hints.push(`Xây: mất ${tile.housePrice} tr, tăng tiền thuê.`);
         }
         const sellCheck = canSellBuildingOnTile(state, decisionPlayerId, tile.index);
         if (sellCheck.ok) {
@@ -744,20 +817,29 @@ export class HudOverlay {
           btns.push(
             `<button class="btn btn-warning btn-sm" data-tile-act="sell_building">Bán nhà (+${refund} tr)</button>`,
           );
+          hints.push(`Bán nhà: nhận +${refund} tr, giảm tiền thuê.`);
         }
       }
       if (!prop.mortgaged && canMortgageTile(state, decisionPlayerId, tile.index).ok) {
+        const mv = getMortgageValue(tile.index);
+        const uv = getUnmortgageCost(tile.index);
         btns.push(
-          `<button class="btn btn-danger btn-sm" data-tile-act="mortgage_property">Thế chấp (+${getMortgageValue(tile.index)} tr)</button>`,
+          `<button class="btn btn-danger btn-sm" data-tile-act="mortgage_property">Thế chấp (+${mv} tr)</button>`,
         );
+        hints.push(`Thế chấp: nhận +${mv} tr, mất quyền thu thuê (chuộc lại -${uv} tr).`);
       }
       if (prop.mortgaged && canUnmortgageTile(state, decisionPlayerId, tile.index).ok) {
+        const uv = getUnmortgageCost(tile.index);
         btns.push(
-          `<button class="btn btn-primary btn-sm" data-tile-act="unmortgage_property">Chuộc (-${getUnmortgageCost(tile.index)} tr)</button>`,
+          `<button class="btn btn-primary btn-sm" data-tile-act="unmortgage_property">Chuộc lại (-${uv} tr)</button>`,
         );
+        hints.push(`Chuộc lại: mất -${uv} tr, mở lại thu tiền thuê.`);
       }
       if (btns.length > 0) {
-        manageHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">${btns.join('')}</div>`;
+        manageHtml = `
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">${btns.join('')}</div>
+          ${hints.length > 0 ? `<div class="drawer-hint">${hints.map((h) => escapeHtml(h)).join('<br/>')}</div>` : ''}
+        `;
       }
     }
 
@@ -791,109 +873,345 @@ export class HudOverlay {
     });
   }
 
+  private refreshCurrentModal(): void {
+    const ctx = this.lastRenderContext;
+    if (!ctx) return;
+    this.renderTileDrawer(ctx.state, ctx.decisionPlayerId, null, ctx.busy || ctx.isAiTurn);
+    this.renderPhaseModals(ctx.state, ctx.decisionPlayerId, ctx.busy, ctx.isAiTurn);
+  }
+
+  private openTradeModal(state: GameState, fromPlayerId: number): void {
+    const others = state.players.filter((p) => !p.bankrupt && p.id !== fromPlayerId);
+    if (others.length === 0) return;
+    this.tradeDraft = {
+      fromPlayerId,
+      toPlayerId: others[0].id,
+      offerCash: 0,
+      offerTileIndices: [],
+      offerJailCards: 0,
+      requestCash: 0,
+      requestTileIndices: [],
+      requestJailCards: 0,
+    };
+    this.tradeModalOpen = true;
+    this.assetModalOpen = false;
+    this.bankruptcyConfirmOpen = false;
+    this.modalRenderSignature = '';
+    this.refreshCurrentModal();
+  }
+
+  private getSignedMoney(amount: number): string {
+    const rounded = Math.round(amount);
+    if (rounded > 0) return `+${rounded.toLocaleString('vi-VN')} tr`;
+    if (rounded < 0) return `${rounded.toLocaleString('vi-VN')} tr`;
+    return '0 tr';
+  }
+
   private renderPhaseModals(
     state: GameState,
     decisionPlayerId: number | null,
     busy: boolean,
+    isAiTurn: boolean,
   ): void {
-    if (state.phase === 'auction' && state.pendingAuction) {
-      this.renderAuctionModal(state, decisionPlayerId, busy);
-      return;
-    }
-
-    if (state.phase === 'debt' && state.pendingDebts.length > 0) {
-      this.renderDebtModal(state, decisionPlayerId, busy);
-      return;
-    }
-
     if (state.phase === 'game_over') {
+      const sig = `game_over:${state.winnerId}:${state.turn}`;
+      if (sig === this.modalRenderSignature) return;
+      this.modalRenderSignature = sig;
       this.renderGameOverModal(state);
       return;
     }
 
+    if (state.phase === 'auction' && state.pendingAuction) {
+      const auction = state.pendingAuction;
+      const auctionKey = `${auction.tileIndex}:${auction.highestBid}:${auction.highestBidderId}:${auction.activeBidderIds.join(',')}`;
+      if (auctionKey !== this.lastAuctionKey) {
+        this.customBidAmount = null;
+        this.lastAuctionKey = auctionKey;
+      }
+      const sig = `auction:${auctionKey}:${decisionPlayerId}:${busy}:${isAiTurn}:${this.customBidAmount ?? ''}`;
+      if (sig === this.modalRenderSignature) return;
+      this.modalRenderSignature = sig;
+      this.renderAuctionModal(state, decisionPlayerId, busy, isAiTurn);
+      return;
+    }
+
+    this.lastAuctionKey = null;
+
+    if (state.phase === 'trade_response' && state.pendingTrade) {
+      const offer = state.pendingTrade.offer;
+      const sig = `trade_resp:${state.turn}:${offer.fromPlayerId}:${offer.toPlayerId}:${offer.offerCash}:${offer.requestCash}:${offer.offerTileIndices.join(',')}:${offer.requestTileIndices.join(',')}:${offer.offerJailCards}:${offer.requestJailCards}:${busy}:${isAiTurn}`;
+      if (sig === this.modalRenderSignature) return;
+      this.modalRenderSignature = sig;
+      this.renderTradeResponseModal(state, busy, isAiTurn);
+      return;
+    }
+
+    if (state.phase === 'debt' && state.pendingDebts.length > 0) {
+      const debt = state.pendingDebts[0];
+      const debtor = state.players.find((p) => p.id === debt.debtorId);
+      if (debtor && this.tradeModalOpen && this.tradeDraft && !isAiTurn) {
+        const sig = `trade_draft:debt:${JSON.stringify(this.tradeDraft)}:${debtor.cash}:${state.pendingDebts.length}:${busy}`;
+        if (sig === this.modalRenderSignature) return;
+        this.modalRenderSignature = sig;
+        this.renderTradeProposalModal(state, debtor.id, busy, true);
+        return;
+      }
+      if (debtor && this.bankruptcyConfirmOpen && !isAiTurn) {
+        const sig = `bankrupt_confirm:${debt.debtorId}:${debt.creditorId}:${debt.amount}:${debtor.cash}:${state.pendingDebts.length}:${busy}`;
+        if (sig === this.modalRenderSignature) return;
+        this.modalRenderSignature = sig;
+        this.renderBankruptcyConfirmModal(state, debtor.id, debt, busy);
+        return;
+      }
+      const sig = `debt:${debt.debtorId}:${debt.creditorId}:${debt.amount}:${debt.reason}:${debtor?.cash ?? 0}:${state.pendingDebts.length}:${state.log.length}:${busy}:${isAiTurn}`;
+      if (sig === this.modalRenderSignature) return;
+      this.modalRenderSignature = sig;
+      this.renderDebtModal(state, decisionPlayerId, busy, isAiTurn);
+      return;
+    }
+
+    if (
+      (state.phase === 'pre_roll' || state.phase === 'post_roll') &&
+      decisionPlayerId !== null &&
+      !isAiTurn
+    ) {
+      if (this.tradeModalOpen && this.tradeDraft) {
+        const sig = `trade_draft:${state.phase}:${JSON.stringify(this.tradeDraft)}:${state.players.map((p) => p.cash).join(',')}:${busy}`;
+        if (sig === this.modalRenderSignature) return;
+        this.modalRenderSignature = sig;
+        this.renderTradeProposalModal(state, decisionPlayerId, busy, false);
+        return;
+      }
+      if (this.assetModalOpen) {
+        const sig = `assets:${decisionPlayerId}:${state.players[decisionPlayerId]?.cash ?? 0}:${state.log.length}:${busy}`;
+        if (sig === this.modalRenderSignature) return;
+        this.modalRenderSignature = sig;
+        this.renderAssetModal(state, decisionPlayerId, busy);
+        return;
+      }
+    }
+
     this.customBidAmount = null;
-    this.modalHost.innerHTML = '';
+    if (shouldClearModalHost(this.modalRenderSignature, this.modalHost.innerHTML !== '')) {
+      this.modalRenderSignature = '';
+      this.modalHost.innerHTML = '';
+    }
   }
 
   private renderAuctionModal(
     state: GameState,
     decisionPlayerId: number | null,
     busy: boolean,
+    isAiTurn: boolean,
   ): void {
-    const auction = state.pendingAuction!;
-    const tile = getTile(auction.tileIndex);
+    const vm = buildAuctionViewModel(state, decisionPlayerId, this.customBidAmount);
+    if (!vm) return;
+
     const bidder =
       decisionPlayerId !== null ? state.players.find((p) => p.id === decisionPlayerId) ?? null : null;
-    const leader =
-      auction.highestBidderId !== null
-        ? state.players.find((p) => p.id === auction.highestBidderId) ?? null
-        : null;
-    const minBid = auction.highestBid + GAME_RULES.auctionMinIncrement;
-    const bidValue =
-      this.customBidAmount !== null && this.customBidAmount >= minBid
-        ? this.customBidAmount
-        : minBid;
+    const bidderColor = bidder ? this.characters[bidder.id]?.color ?? '#1E293B' : '#1E293B';
+    const disabledControls = busy || isAiTurn || !bidder;
+    const cannotAffordMin = !bidder || bidder.cash < vm.minBid;
+    const canPlaceBid = !disabledControls && vm.canAffordBid;
 
-    const bidderColor = bidder ? this.characters[bidder.id]?.color ?? '#0f172a' : '#0f172a';
-    const disabled = busy || !bidder || bidder.cash < minBid;
+    const participantsHtml = vm.participants
+      .map((p) => {
+        const ch = this.characters[p.playerId] ?? this.characters[0];
+        let badgeHtml = '<span class="auction-role role-waiting">Chờ lượt</span>';
+        let cardClass = '';
+        if (p.role === 'bidding') {
+          badgeHtml = '<span class="auction-role role-bidding">ĐANG RA GIÁ</span>';
+          cardClass = 'is-bidding';
+        } else if (p.role === 'leader') {
+          badgeHtml = `<span class="auction-role role-leader">DẪN ĐẦU: ${vm.highestBid} tr</span>`;
+          cardClass = 'is-leader';
+        } else if (p.role === 'passed') {
+          badgeHtml = '<span class="auction-role role-passed">Đã bỏ lượt</span>';
+          cardClass = 'is-passed';
+        } else if (p.role === 'bankrupt') {
+          badgeHtml = '<span class="auction-role role-bankrupt">Phá sản</span>';
+          cardClass = 'is-passed';
+        }
+        return `
+          <div class="auction-participant ${cardClass}">
+            <img src="${this.avatarUris[p.playerId]}" alt="${escapeHtml(p.name)}" style="border-color:${ch.color};background:${ch.accentColor};" />
+            <div class="auction-p-info">
+              <div class="auction-p-name" style="color:${ch.color};">${escapeHtml(p.name)}</div>
+              <div class="auction-p-cash">Tiền mặt: ${formatMoney(p.cash)}</div>
+              ${badgeHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const historyHtml =
+      vm.history.length === 0
+        ? '<div class="mini-empty">Chưa có lượt trả giá nào.</div>'
+        : vm.history
+            .slice(-6)
+            .reverse()
+            .map((h) => {
+              const color =
+                h.actorId !== null ? this.characters[h.actorId]?.color ?? '#1E293B' : '#64748B';
+              if (h.kind === 'bid') {
+                return `<div class="auction-hist-row hist-bid"><strong style="color:${color};">${escapeHtml(h.actorName)}</strong> trả giá <strong>${h.amount} tr</strong></div>`;
+              }
+              if (h.kind === 'pass') {
+                return `<div class="auction-hist-row hist-pass"><strong style="color:${color};">${escapeHtml(h.actorName)}</strong> đã bỏ lượt</div>`;
+              }
+              return `<div class="auction-hist-row hist-start">${escapeHtml(h.message)}</div>`;
+            })
+            .join('');
+
+    const diffText =
+      vm.priceDiffVsListed < 0
+        ? `<span class="text-income">rẻ hơn giá gốc ${Math.abs(vm.priceDiffVsListed)} tr</span>`
+        : vm.priceDiffVsListed > 0
+          ? `<span class="text-expense">cao hơn giá gốc +${vm.priceDiffVsListed} tr</span>`
+          : `<span>bằng đúng giá niêm yết</span>`;
+
+    const groupBadge = vm.completesGroup
+      ? `<span class="impact-pill impact-good">🎉 Thắng ô này sẽ ĐỦ NHÓM ${vm.groupId ?? ''}!</span>`
+      : vm.totalInGroup > 0
+        ? `<span class="impact-pill impact-neutral">Nhóm hiện có: ${vm.ownedInGroup}/${vm.totalInGroup} ô</span>`
+        : '';
+
+    const bidErrorHtml =
+      !isAiTurn && bidder && !vm.canAffordBid
+        ? `<div class="inline-warning">⚠️ ${cannotAffordMin ? `Bạn chỉ có ${formatMoney(bidder.cash)}, không đủ mức tối thiểu ${vm.minBid} tr.` : `Giá đặt ${vm.previewBid} tr vượt quá tiền mặt ${formatMoney(bidder.cash)}.`}</div>`
+        : '';
+
+    const footerAreaHtml = isAiTurn
+      ? `<div class="ai-wait-banner">🤖 Đang chờ <strong style="color:${bidderColor};">${escapeHtml(bidder?.name ?? 'AI')}</strong> quyết định trả giá hoặc bỏ lượt...</div>`
+      : `
+        <div class="bid-controls">
+          <div class="bid-input-group">
+            <label for="auction-bid-input">Mức giá bạn đặt (tối thiểu ${vm.minBid} tr):</label>
+            <div class="bid-input-row">
+              <input
+                id="auction-bid-input"
+                class="text-input bid-number-input"
+                type="number"
+                min="${vm.minBid}"
+                max="${Math.max(vm.minBid, bidder?.cash ?? vm.minBid)}"
+                value="${vm.previewBid}"
+              />
+              <button class="btn btn-sm" data-set-min="${vm.minBid}" type="button">Tối thiểu</button>
+              <button class="btn btn-sm" data-add="10" type="button">+10</button>
+              <button class="btn btn-sm" data-add="20" type="button">+20</button>
+              <button class="btn btn-sm" data-add="50" type="button">+50</button>
+              <button class="btn btn-sm" data-add="100" type="button">+100</button>
+            </div>
+          </div>
+          ${bidErrorHtml}
+          <div class="impact-grid">
+            <div class="impact-box impact-gain">
+              <div class="impact-title">Nếu bạn thắng ở mức ${vm.previewBid} tr — ĐƯỢC</div>
+              <div class="impact-main">Sở hữu <strong>${escapeHtml(vm.tileName)}</strong> (${diffText})</div>
+              <div class="impact-sub">${groupBadge}</div>
+            </div>
+            <div class="impact-box impact-loss">
+              <div class="impact-title">Nếu bạn thắng ở mức ${vm.previewBid} tr — MẤT</div>
+              <div class="impact-main">Trừ <strong class="text-expense">${vm.previewBid} tr</strong> tiền mặt</div>
+              <div class="impact-sub">Còn lại: <strong>${formatMoney(vm.cashAfterBid)}</strong> (từ ${formatMoney(bidder?.cash ?? 0)})</div>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button class="btn btn-success btn-lg" id="btn-place-bid" type="button" ${canPlaceBid ? '' : 'disabled'}>🔨 Trả giá ${vm.previewBid} tr</button>
+            <button class="btn btn-danger btn-lg" id="btn-pass-bid" type="button" ${disabledControls ? 'disabled' : ''}>Bỏ lượt (không mất tiền)</button>
+          </div>
+        </div>
+      `;
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
-        <div class="modal-card">
-          <h2 class="modal-title">🔨 Đấu giá: ${escapeHtml(tile.name)}</h2>
-          <p class="modal-subtitle">
-            Giá cao nhất: <strong>${auction.highestBid} tr</strong>
-            ${leader ? `(${escapeHtml(leader.name)})` : '(Chưa có ai trả giá)'}
-          </p>
-
-          <div style="text-align:center;font-size:20px;font-weight:800;">
-            Lượt trả giá: <span style="color:${bidderColor};">${bidder ? escapeHtml(bidder.name) : ''}</span>
-            <div style="font-size:15px;color:#475569;margin-top:4px;">
-              Tiền mặt hiện có: <strong>${bidder ? formatMoney(bidder.cash) : '0 tr'}</strong> • Tối thiểu: <strong>${minBid} tr</strong>
+        <div class="modal-card xl">
+          <div class="dialog-tile-banner" style="background:${vm.color};">
+            <div>
+              <div class="dialog-banner-eyebrow">
+                🔨 ${vm.isBankruptcyAuction ? `ĐẤU GIÁ PHÁ SẢN${vm.remainingQueueCount > 0 ? ` • còn ${vm.remainingQueueCount} ô chờ` : ''}` : 'PHIÊN ĐẤU GIÁ CÔNG KHAI'}
+              </div>
+              <h2 class="dialog-banner-title">${escapeHtml(vm.tileName)} <span class="dialog-banner-sub">• ${escapeHtml(vm.groupLabel)}</span></h2>
+            </div>
+            <div class="dialog-banner-price">
+              <div>Giá niêm yết</div>
+              <strong>${formatMoney(vm.listedPrice)}</strong>
             </div>
           </div>
 
-          <div style="display:flex;align-items:center;justify-content:center;gap:10px;">
-            <input
-              id="auction-bid-input"
-              class="text-input"
-              type="number"
-              min="${minBid}"
-              max="${bidder?.cash ?? minBid}"
-              value="${bidValue}"
-              style="width:150px;text-align:center;font-size:22px;"
-            />
-            <button class="btn btn-sm" data-add="10" type="button">+10</button>
-            <button class="btn btn-sm" data-add="50" type="button">+50</button>
-            <button class="btn btn-sm" data-add="100" type="button">+100</button>
+          <div class="auction-meta-strip">
+            <div class="auction-meta-box">
+              <span class="meta-label">Giá cao nhất hiện tại</span>
+              <strong class="meta-value">${vm.highestBid > 0 ? formatMoney(vm.highestBid) : 'Chưa có giá'}</strong>
+              <span class="meta-sub">${vm.highestBidderName ? `bởi ${escapeHtml(vm.highestBidderName)}` : 'Mở giá từ 1 tr'}</span>
+            </div>
+            <div class="auction-meta-box">
+              <span class="meta-label">Người đang ra giá</span>
+              <strong class="meta-value" style="color:${bidderColor};">${bidder ? escapeHtml(bidder.name) : '—'}</strong>
+              <span class="meta-sub">Tiền mặt: ${bidder ? formatMoney(bidder.cash) : '0 tr'}</span>
+            </div>
+            <div class="auction-meta-box meta-box-wide">
+              <span class="meta-label">Thông tin tiền thuê</span>
+              <span class="meta-desc">${escapeHtml(vm.baseRentLabel)}</span>
+            </div>
           </div>
 
-          <div class="modal-actions">
-            <button class="btn btn-success btn-lg" id="btn-place-bid" type="button" ${disabled ? 'disabled' : ''}>Trả giá</button>
-            <button class="btn btn-danger btn-lg" id="btn-pass-bid" type="button" ${busy ? 'disabled' : ''}>Bỏ lượt</button>
+          <div class="auction-participants-grid">${participantsHtml}</div>
+
+          <div class="auction-history-box">
+            <div class="auction-history-title">Diễn biến phiên đấu giá</div>
+            <div class="auction-history-list">${historyHtml}</div>
           </div>
+
+          ${footerAreaHtml}
         </div>
       </div>
     `;
 
-    const input = this.modalHost.querySelector<HTMLInputElement>('#auction-bid-input')!;
-    input.addEventListener('input', () => {
+    const input = this.modalHost.querySelector<HTMLInputElement>('#auction-bid-input');
+    const applyBidDraft = (next: number) => {
+      this.customBidAmount = Math.max(vm.minBid, Math.floor(next));
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+      const refreshed = this.modalHost.querySelector<HTMLInputElement>('#auction-bid-input');
+      if (refreshed) {
+        refreshed.focus();
+      }
+    };
+
+    input?.addEventListener('change', () => {
       const val = Number(input.value);
-      if (Number.isFinite(val)) this.customBidAmount = Math.floor(val);
+      if (Number.isFinite(val)) applyBidDraft(val);
+    });
+    input?.addEventListener('input', () => {
+      const val = Number(input.value);
+      if (!Number.isFinite(val)) return;
+      this.customBidAmount = Math.floor(val);
+      const placeBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-place-bid');
+      if (placeBtn && bidder) {
+        const valid = val >= vm.minBid && val <= bidder.cash && Number.isInteger(val);
+        placeBtn.disabled = !valid;
+        placeBtn.textContent = `🔨 Trả giá ${Math.floor(val)} tr`;
+      }
+    });
+
+    this.modalHost.querySelector<HTMLButtonElement>('[data-set-min]')?.addEventListener('click', () => {
+      applyBidDraft(vm.minBid);
     });
 
     this.modalHost.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const add = Number(btn.dataset.add);
-        const next = Math.min(bidder?.cash ?? minBid, Math.max(minBid, Number(input.value || minBid) + add));
-        input.value = String(next);
-        this.customBidAmount = next;
+        const cap = bidder ? Math.max(vm.minBid, bidder.cash) : vm.minBid;
+        const base = Number(input?.value || vm.minBid);
+        applyBidDraft(Math.min(cap, Math.max(vm.minBid, base + add)));
       });
     });
 
     this.modalHost.querySelector('#btn-place-bid')?.addEventListener('click', () => {
       if (!bidder) return;
-      const amount = Math.floor(Number(input.value));
+      const amount = Math.floor(Number(input?.value ?? vm.previewBid));
       this.customBidAmount = null;
       this.callbacks.onAction(bidder.id, { type: 'place_bid', amount });
     });
@@ -905,10 +1223,591 @@ export class HudOverlay {
     });
   }
 
+  private renderTradeProposalModal(
+    state: GameState,
+    fromPlayerId: number,
+    busy: boolean,
+    fromDebt: boolean,
+  ): void {
+    const others = state.players.filter((p) => !p.bankrupt && p.id !== fromPlayerId);
+    if (!this.tradeDraft || !others.some((o) => o.id === this.tradeDraft!.toPlayerId)) {
+      if (others.length === 0) {
+        this.tradeModalOpen = false;
+        this.modalHost.innerHTML = '';
+        return;
+      }
+      this.tradeDraft = {
+        fromPlayerId,
+        toPlayerId: others[0].id,
+        offerCash: 0,
+        offerTileIndices: [],
+        offerJailCards: 0,
+        requestCash: 0,
+        requestTileIndices: [],
+        requestJailCards: 0,
+      };
+    }
+
+    const draft = this.tradeDraft;
+    const fromPlayer = state.players.find((p) => p.id === fromPlayerId)!;
+    const toPlayer = state.players.find((p) => p.id === draft.toPlayerId)!;
+    const preview = buildTradePreview(state, draft);
+
+    const partnerTabsHtml = others
+      .map((p) => {
+        const ch = this.characters[p.id] ?? this.characters[0];
+        const count = BOARD_TILES.filter(
+          (t) => isPurchasableTile(t) && state.properties[t.index]?.ownerId === p.id,
+        ).length;
+        const selected = p.id === toPlayer.id;
+        return `
+          <button type="button" class="trade-partner-btn ${selected ? 'selected' : ''}" data-partner-id="${p.id}">
+            <img src="${this.avatarUris[p.id]}" alt="${escapeHtml(p.name)}" style="border-color:${ch.color};background:${ch.accentColor};" />
+            <div class="partner-meta">
+              <strong style="color:${ch.color};">${escapeHtml(p.name)}</strong>
+              <span>${formatMoney(p.cash)} • ${count} ô</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    const renderTilePicker = (ownerId: number, side: 'offer' | 'request', selectedIds: number[]) => {
+      const tiles = BOARD_TILES.filter(
+        (t) => isPurchasableTile(t) && state.properties[t.index]?.ownerId === ownerId,
+      );
+      if (tiles.length === 0) {
+        return '<div class="mini-empty">Chưa có bất động sản nào để đổi.</div>';
+      }
+      return tiles
+        .map((t) => {
+          if (!isPurchasableTile(t)) return '';
+          const prop = state.properties[t.index];
+          const checked = selectedIds.includes(t.index);
+          const color = getTileAccentColor(t.index);
+          const hasGroupHouse = isPropertyTile(t) && BOARD_TILES.some(
+            (gt) =>
+              isPropertyTile(gt) &&
+              gt.group === t.group &&
+              ((state.properties[gt.index]?.houses ?? 0) > 0 || state.properties[gt.index]?.hasHotel),
+          );
+          const lockLabel = hasGroupHouse && isPropertyTile(t)
+            ? `<span class="lock-reason">Bán nhà nhóm ${t.group} trước</span>`
+            : '';
+          return `
+            <label class="trade-tile-row ${checked ? 'checked' : ''} ${hasGroupHouse ? 'locked' : ''}">
+              <input
+                type="checkbox"
+                data-trade-side="${side}"
+                data-trade-tile="${t.index}"
+                ${checked ? 'checked' : ''}
+                ${hasGroupHouse ? 'disabled' : ''}
+              />
+              <span class="prop-dot" style="background:${color};"></span>
+              <span class="trade-tile-name">${escapeHtml(t.name)}</span>
+              ${prop.mortgaged ? '<span class="mini-badge badge-mort">Thế chấp</span>' : ''}
+              ${lockLabel}
+              <span class="trade-tile-price">${prop.mortgaged ? getMortgageValue(t.index) : t.price} tr</span>
+            </label>
+          `;
+        })
+        .join('');
+    };
+
+    const formatSideList = (tiles: { name: string; mortgaged: boolean }[], cash: number, cards: number) => {
+      const parts: string[] = [];
+      if (tiles.length > 0) {
+        parts.push(tiles.map((t) => `${t.name}${t.mortgaged ? ' (TC)' : ''}`).join(', '));
+      }
+      if (cash > 0) parts.push(`${formatMoney(cash)}`);
+      if (cards > 0) parts.push(`${cards} thẻ thoát kẹt`);
+      return parts.length > 0 ? parts.join(' + ') : 'Không có gì';
+    };
+
+    const fromCh = this.characters[fromPlayer.id] ?? this.characters[0];
+    const toCh = this.characters[toPlayer.id] ?? this.characters[0];
+
+    const fromGroupBonus =
+      preview.from.completesGroups.length > 0
+        ? `<span class="impact-pill impact-good">🎉 Bạn đủ nhóm ${preview.from.completesGroups.join(', ')}!</span>`
+        : '';
+    const toGroupBonus =
+      preview.to.completesGroups.length > 0
+        ? `<span class="impact-pill impact-warn">⚠️ ${escapeHtml(toPlayer.name)} đủ nhóm ${preview.to.completesGroups.join(', ')}</span>`
+        : '';
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card xl">
+          <div class="dialog-header-row">
+            <div>
+              <h2 class="modal-title" style="text-align:left;">🤝 Đề nghị đổi đất</h2>
+              <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Chọn đối tác và tài sản muốn trao đổi. Xem kỹ phần Được / Mất trước khi gửi.</p>
+            </div>
+            <button class="btn btn-sm" id="btn-close-trade" type="button">${fromDebt ? '← Quay lại xử lý nợ' : 'Đóng'}</button>
+          </div>
+
+          <div class="trade-partners-row">
+            <span class="trade-partners-label">Đổi với:</span>
+            ${partnerTabsHtml}
+          </div>
+
+          <div class="trade-columns">
+            <div class="trade-col trade-col-give">
+              <div class="trade-col-head">
+                <strong style="color:${fromCh.color};">BẠN ĐƯA RA (MẤT)</strong>
+                <span>${escapeHtml(fromPlayer.name)} • Tiền: ${formatMoney(fromPlayer.cash)}</span>
+              </div>
+              <div class="trade-cash-box">
+                <label for="trade-offer-cash">Tiền đưa ra (triệu):</label>
+                <div class="trade-cash-row">
+                  <input id="trade-offer-cash" class="text-input" type="number" min="0" max="${fromPlayer.cash}" value="${draft.offerCash}" />
+                  <button class="btn btn-sm" data-cash-set="offer:0" type="button">0</button>
+                  <button class="btn btn-sm" data-cash-add="offer:50" type="button">+50</button>
+                  <button class="btn btn-sm" data-cash-add="offer:100" type="button">+100</button>
+                  <button class="btn btn-sm" data-cash-set="offer:${fromPlayer.cash}" type="button">Tối đa</button>
+                </div>
+              </div>
+              ${
+                fromPlayer.jailFreeCards.length > 0
+                  ? `<div class="trade-card-row">
+                      <span>🎫 Thẻ thoát kẹt (có ${fromPlayer.jailFreeCards.length}):</span>
+                      <select id="trade-offer-cards" class="setup-ai-select">
+                        ${Array.from({ length: fromPlayer.jailFreeCards.length + 1 }, (_, n) => `<option value="${n}" ${n === draft.offerJailCards ? 'selected' : ''}>${n} thẻ</option>`).join('')}
+                      </select>
+                    </div>`
+                  : ''
+              }
+              <div class="trade-tiles-list">${renderTilePicker(fromPlayer.id, 'offer', draft.offerTileIndices)}</div>
+            </div>
+
+            <div class="trade-col trade-col-get">
+              <div class="trade-col-head">
+                <strong style="color:${toCh.color};">BẠN NHẬN VỀ (ĐƯỢC)</strong>
+                <span>${escapeHtml(toPlayer.name)} • Tiền: ${formatMoney(toPlayer.cash)}</span>
+              </div>
+              <div class="trade-cash-box">
+                <label for="trade-request-cash">Tiền yêu cầu (triệu):</label>
+                <div class="trade-cash-row">
+                  <input id="trade-request-cash" class="text-input" type="number" min="0" max="${toPlayer.cash}" value="${draft.requestCash}" />
+                  <button class="btn btn-sm" data-cash-set="request:0" type="button">0</button>
+                  <button class="btn btn-sm" data-cash-add="request:50" type="button">+50</button>
+                  <button class="btn btn-sm" data-cash-add="request:100" type="button">+100</button>
+                  <button class="btn btn-sm" data-cash-set="request:${toPlayer.cash}" type="button">Tối đa</button>
+                </div>
+              </div>
+              ${
+                toPlayer.jailFreeCards.length > 0
+                  ? `<div class="trade-card-row">
+                      <span>🎫 Thẻ thoát kẹt (có ${toPlayer.jailFreeCards.length}):</span>
+                      <select id="trade-request-cards" class="setup-ai-select">
+                        ${Array.from({ length: toPlayer.jailFreeCards.length + 1 }, (_, n) => `<option value="${n}" ${n === draft.requestJailCards ? 'selected' : ''}>${n} thẻ</option>`).join('')}
+                      </select>
+                    </div>`
+                  : ''
+              }
+              <div class="trade-tiles-list">${renderTilePicker(toPlayer.id, 'request', draft.requestTileIndices)}</div>
+            </div>
+          </div>
+
+          <div class="impact-grid">
+            <div class="impact-box impact-loss">
+              <div class="impact-title">Tóm tắt bạn MẤT</div>
+              <div class="impact-main">${escapeHtml(formatSideList(preview.from.giveTiles, preview.from.giveCash, preview.from.giveJailCards))}</div>
+              <div class="impact-sub">Giá trị quy đổi: <strong>${formatMoney(preview.from.giveEquityTotal)}</strong> ${toGroupBonus}</div>
+            </div>
+            <div class="impact-box impact-gain">
+              <div class="impact-title">Tóm tắt bạn ĐƯỢC</div>
+              <div class="impact-main">${escapeHtml(formatSideList(preview.from.receiveTiles, preview.from.receiveCash, preview.from.receiveJailCards))}</div>
+              <div class="impact-sub">Giá trị quy đổi: <strong>${formatMoney(preview.from.receiveEquityTotal)}</strong> ${fromGroupBonus}</div>
+            </div>
+          </div>
+
+          <div class="trade-summary-strip">
+            <span>Tiền mặt của bạn: <strong>${formatMoney(preview.from.cashBefore)} → ${formatMoney(preview.from.cashAfter)}</strong> (<span class="${preview.from.netCashDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(preview.from.netCashDelta)}</span>)</span>
+            <span>Chênh lệch tài sản quy đổi: <strong class="${preview.from.netWorthDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(preview.from.netWorthDelta)}</strong> <small>(đất thế chấp tính 50%)</small></span>
+          </div>
+
+          ${!preview.validation.ok ? `<div class="inline-warning">⚠️ ${escapeHtml(preview.validation.error)}</div>` : ''}
+
+          <div class="modal-actions">
+            <button class="btn" id="btn-cancel-trade" type="button">${fromDebt ? '← Quay lại xử lý nợ' : 'Hủy'}</button>
+            <button class="btn btn-success btn-lg" id="btn-send-trade" type="button" ${busy || !preview.validation.ok ? 'disabled' : ''}>Gửi đề nghị cho ${escapeHtml(toPlayer.name)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => {
+      this.tradeModalOpen = false;
+      this.tradeDraft = null;
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    };
+    this.modalHost.querySelector('#btn-close-trade')?.addEventListener('click', close);
+    this.modalHost.querySelector('#btn-cancel-trade')?.addEventListener('click', close);
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-partner-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextId = Number(btn.dataset.partnerId);
+        if (!this.tradeDraft || nextId === this.tradeDraft.toPlayerId) return;
+        this.tradeDraft = {
+          ...this.tradeDraft,
+          toPlayerId: nextId,
+          requestCash: 0,
+          requestTileIndices: [],
+          requestJailCards: 0,
+        };
+        this.modalRenderSignature = '';
+        this.refreshCurrentModal();
+      });
+    });
+
+    this.modalHost.querySelectorAll<HTMLInputElement>('[data-trade-tile]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        if (!this.tradeDraft) return;
+        const side = chk.dataset.tradeSide;
+        const tileIndex = Number(chk.dataset.tradeTile);
+        const list =
+          side === 'offer'
+            ? [...this.tradeDraft.offerTileIndices]
+            : [...this.tradeDraft.requestTileIndices];
+        const next = chk.checked
+          ? Array.from(new Set([...list, tileIndex]))
+          : list.filter((x) => x !== tileIndex);
+        this.tradeDraft =
+          side === 'offer'
+            ? { ...this.tradeDraft, offerTileIndices: next }
+            : { ...this.tradeDraft, requestTileIndices: next };
+        this.modalRenderSignature = '';
+        this.refreshCurrentModal();
+      });
+    });
+
+    const updateCash = (side: 'offer' | 'request', nextVal: number) => {
+      if (!this.tradeDraft) return;
+      const cap = side === 'offer' ? fromPlayer.cash : toPlayer.cash;
+      const clamped = Math.max(0, Math.min(cap, Math.floor(Number.isFinite(nextVal) ? nextVal : 0)));
+      this.tradeDraft =
+        side === 'offer'
+          ? { ...this.tradeDraft, offerCash: clamped }
+          : { ...this.tradeDraft, requestCash: clamped };
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    };
+
+    this.modalHost.querySelector<HTMLInputElement>('#trade-offer-cash')?.addEventListener('change', (e) => {
+      updateCash('offer', Number((e.target as HTMLInputElement).value));
+    });
+    this.modalHost.querySelector<HTMLInputElement>('#trade-request-cash')?.addEventListener('change', (e) => {
+      updateCash('request', Number((e.target as HTMLInputElement).value));
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-cash-set]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [side, raw] = btn.dataset.cashSet!.split(':');
+        updateCash(side as 'offer' | 'request', Number(raw));
+      });
+    });
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-cash-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [side, raw] = btn.dataset.cashAdd!.split(':');
+        const cur = side === 'offer' ? draft.offerCash : draft.requestCash;
+        updateCash(side as 'offer' | 'request', cur + Number(raw));
+      });
+    });
+
+    this.modalHost.querySelector<HTMLSelectElement>('#trade-offer-cards')?.addEventListener('change', (e) => {
+      if (!this.tradeDraft) return;
+      this.tradeDraft = {
+        ...this.tradeDraft,
+        offerJailCards: Number((e.target as HTMLSelectElement).value),
+      };
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    });
+    this.modalHost.querySelector<HTMLSelectElement>('#trade-request-cards')?.addEventListener('change', (e) => {
+      if (!this.tradeDraft) return;
+      this.tradeDraft = {
+        ...this.tradeDraft,
+        requestJailCards: Number((e.target as HTMLSelectElement).value),
+      };
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    });
+
+    this.modalHost.querySelector('#btn-send-trade')?.addEventListener('click', () => {
+      if (!this.tradeDraft) return;
+      const offer = {
+        ...this.tradeDraft,
+        offerTileIndices: [...this.tradeDraft.offerTileIndices],
+        requestTileIndices: [...this.tradeDraft.requestTileIndices],
+      };
+      this.tradeModalOpen = false;
+      this.tradeDraft = null;
+      this.callbacks.onAction(fromPlayerId, { type: 'propose_trade', offer });
+    });
+  }
+
+  private renderTradeResponseModal(state: GameState, busy: boolean, isAiTurn: boolean): void {
+    const offer = state.pendingTrade!.offer;
+    const preview = buildTradePreview(state, offer);
+    const fromCh = this.characters[offer.fromPlayerId] ?? this.characters[0];
+    const toCh = this.characters[offer.toPlayerId] ?? this.characters[0];
+
+    const renderList = (tiles: { name: string; color: string; price: number; mortgaged: boolean }[], cash: number, cards: number) => {
+      const items: string[] = [];
+      for (const t of tiles) {
+        items.push(`
+          <div class="summary-asset-row">
+            <span class="prop-dot" style="background:${t.color};"></span>
+            <span class="summary-asset-name">${escapeHtml(t.name)}</span>
+            ${t.mortgaged ? '<span class="mini-badge badge-mort">Thế chấp</span>' : ''}
+            <strong>${t.mortgaged ? Math.round(t.price / 2) : t.price} tr</strong>
+          </div>
+        `);
+      }
+      if (cash > 0) {
+        items.push(`<div class="summary-asset-row"><span>💵</span><span class="summary-asset-name">Tiền mặt</span><strong>${formatMoney(cash)}</strong></div>`);
+      }
+      if (cards > 0) {
+        items.push(`<div class="summary-asset-row"><span>🎫</span><span class="summary-asset-name">Thẻ thoát kẹt xe</span><strong>${cards} thẻ</strong></div>`);
+      }
+      return items.length > 0 ? items.join('') : '<div class="mini-empty">Không có gì</div>';
+    };
+
+    const receiverBonus =
+      preview.to.completesGroups.length > 0
+        ? `<div class="impact-pill impact-good">🎉 Đồng ý sẽ giúp ${escapeHtml(preview.to.playerName)} ĐỦ NHÓM ${preview.to.completesGroups.join(', ')}!</div>`
+        : '';
+    const senderBonus =
+      preview.from.completesGroups.length > 0
+        ? `<div class="impact-pill impact-warn">⚠️ Đối phương (${escapeHtml(preview.from.playerName)}) sẽ ĐỦ NHÓM ${preview.from.completesGroups.join(', ')}!</div>`
+        : '';
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card xl">
+          <div class="trade-vs-header">
+            <div class="vs-person">
+              <img src="${this.avatarUris[offer.fromPlayerId]}" alt="${escapeHtml(preview.from.playerName)}" style="border-color:${fromCh.color};background:${fromCh.accentColor};" />
+              <div>
+                <div class="vs-role">Người gửi đề nghị</div>
+                <strong style="color:${fromCh.color};">${escapeHtml(preview.from.playerName)}</strong>
+              </div>
+            </div>
+            <div class="vs-center">⇄<br/><span>ĐỔI ĐẤT</span></div>
+            <div class="vs-person">
+              <div style="text-align:right;">
+                <div class="vs-role">Người quyết định</div>
+                <strong style="color:${toCh.color};">${escapeHtml(preview.to.playerName)}</strong>
+              </div>
+              <img src="${this.avatarUris[offer.toPlayerId]}" alt="${escapeHtml(preview.to.playerName)}" style="border-color:${toCh.color};background:${toCh.accentColor};" />
+            </div>
+          </div>
+
+          <div class="trade-columns">
+            <div class="trade-col trade-col-get">
+              <div class="trade-col-head">
+                <strong class="text-income">${escapeHtml(preview.to.playerName)} ĐƯỢC</strong>
+                <span>Quy đổi: ${formatMoney(preview.to.receiveEquityTotal)}</span>
+              </div>
+              <div class="summary-assets-list">${renderList(preview.to.receiveTiles, preview.to.receiveCash, preview.to.receiveJailCards)}</div>
+              ${receiverBonus}
+            </div>
+
+            <div class="trade-col trade-col-give">
+              <div class="trade-col-head">
+                <strong class="text-expense">${escapeHtml(preview.to.playerName)} MẤT</strong>
+                <span>Quy đổi: ${formatMoney(preview.to.giveEquityTotal)}</span>
+              </div>
+              <div class="summary-assets-list">${renderList(preview.to.giveTiles, preview.to.giveCash, preview.to.giveJailCards)}</div>
+              ${senderBonus}
+            </div>
+          </div>
+
+          <div class="trade-summary-strip">
+            <span>Tiền mặt <strong>${escapeHtml(preview.to.playerName)}</strong>: <strong>${formatMoney(preview.to.cashBefore)} → ${formatMoney(preview.to.cashAfter)}</strong> (<span class="${preview.to.netCashDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(preview.to.netCashDelta)}</span>)</span>
+            <span>Chênh lệch quy đổi: <strong class="${preview.to.netWorthDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(preview.to.netWorthDelta)}</strong></span>
+          </div>
+
+          ${
+            isAiTurn
+              ? `<div class="ai-wait-banner">🤖 Đang chờ <strong style="color:${toCh.color};">${escapeHtml(preview.to.playerName)}</strong> cân nhắc đề nghị đổi đất...</div>`
+              : `<div class="modal-actions">
+                  <button class="btn btn-success btn-lg" id="btn-accept-trade" type="button" ${busy ? 'disabled' : ''}>✅ Đồng ý đổi đất</button>
+                  <button class="btn btn-danger btn-lg" id="btn-reject-trade" type="button" ${busy ? 'disabled' : ''}>✖ Từ chối</button>
+                </div>`
+          }
+        </div>
+      </div>
+    `;
+
+    this.modalHost.querySelector('#btn-accept-trade')?.addEventListener('click', () => {
+      this.callbacks.onAction(offer.toPlayerId, { type: 'accept_trade' });
+    });
+    this.modalHost.querySelector('#btn-reject-trade')?.addEventListener('click', () => {
+      this.callbacks.onAction(offer.toPlayerId, { type: 'reject_trade' });
+    });
+  }
+
+  private renderAssetModal(state: GameState, playerId: number, busy: boolean): void {
+    const summary = buildAssetSummary(state, playerId);
+    const ch = this.characters[playerId] ?? this.characters[0];
+
+    const rowsHtml =
+      summary.rows.length === 0
+        ? '<div class="mini-empty" style="padding:24px 0;text-align:center;">Bạn chưa sở hữu bất động sản nào để thế chấp hoặc bán nhà.</div>'
+        : summary.rows
+            .map((r) => {
+              const buildText = r.hasHotel
+                ? '🏢 1 cao ốc'
+                : r.houses > 0
+                  ? `🏠 ${r.houses} nhà`
+                  : '';
+              const statusBadge = r.mortgaged
+                ? '<span class="mini-badge badge-mort">Đang thế chấp</span>'
+                : r.totalInGroup > 0 && r.ownedInGroup === r.totalInGroup
+                  ? '<span class="mini-badge badge-monopoly">Đủ nhóm</span>'
+                  : '';
+
+              const actions: string[] = [];
+              const impactNotes: string[] = [];
+
+              if (r.hasHotel || r.houses > 0) {
+                actions.push(
+                  `<button class="btn btn-warning btn-sm" data-asset-sell="${r.tileIndex}" ${busy || !r.canSellBuilding ? 'disabled' : ''}>Bán nhà (+${r.sellBuildingRefund} tr)</button>`,
+                );
+                impactNotes.push(
+                  r.canSellBuilding
+                    ? `Bán: nhận +${r.sellBuildingRefund} tr (giảm tiền thuê).`
+                    : r.sellDisabledReason ?? '',
+                );
+              }
+
+              if (r.mortgaged) {
+                actions.push(
+                  `<button class="btn btn-primary btn-sm" data-asset-unmort="${r.tileIndex}" ${busy || !r.canUnmortgage ? 'disabled' : ''}>Chuộc (-${r.unmortgageCost} tr)</button>`,
+                );
+                impactNotes.push(
+                  r.canUnmortgage
+                    ? `Chuộc: mất -${r.unmortgageCost} tr (gồm lãi 10%), mở lại thu thuê.`
+                    : r.unmortgageDisabledReason ?? '',
+                );
+              } else {
+                actions.push(
+                  `<button class="btn btn-danger btn-sm" data-asset-mort="${r.tileIndex}" ${busy || !r.canMortgage ? 'disabled' : ''}>Thế chấp (+${r.mortgageValue} tr)</button>`,
+                );
+                impactNotes.push(
+                  r.canMortgage
+                    ? `Thế chấp: nhận +${r.mortgageValue} tr, mất quyền thu thuê (chuộc lại -${r.unmortgageCost} tr).`
+                    : r.mortgageDisabledReason ?? '',
+                );
+              }
+
+              return `
+                <div class="asset-manage-row ${r.mortgaged ? 'is-mortgaged' : ''}">
+                  <div class="asset-manage-left">
+                    <div class="asset-manage-title">
+                      <span class="prop-dot" style="background:${r.color};"></span>
+                      <strong>${escapeHtml(r.name)}</strong>
+                      <span class="asset-group-tag">${escapeHtml(r.groupLabel)} ${r.totalInGroup > 0 ? `${r.ownedInGroup}/${r.totalInGroup}` : ''}</span>
+                      ${buildText ? `<span class="asset-build-tag">${buildText}</span>` : ''}
+                      ${statusBadge}
+                    </div>
+                    <div class="asset-manage-impact">${escapeHtml(impactNotes.filter(Boolean).join(' • '))}</div>
+                  </div>
+                  <div class="asset-manage-actions">${actions.join('')}</div>
+                </div>
+              `;
+            })
+            .join('');
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card xl">
+          <div class="dialog-header-row">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <img class="header-avatar" src="${this.avatarUris[playerId]}" alt="${escapeHtml(summary.playerName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
+              <div>
+                <h2 class="modal-title" style="text-align:left;">🏦 Thế chấp & Quản lý tài sản</h2>
+                <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Của <strong style="color:${ch.color};">${escapeHtml(summary.playerName)}</strong> • Thế chấp nhận 50% giá mua, chuộc lại trả thêm 10% lãi.</p>
+              </div>
+            </div>
+            <button class="btn btn-sm" id="btn-close-assets" type="button">Đóng</button>
+          </div>
+
+          <div class="stats-4-grid">
+            <div class="metric-card">
+              <span>Tiền mặt hiện có</span>
+              <strong class="text-income">${formatMoney(summary.cash)}</strong>
+            </div>
+            <div class="metric-card">
+              <span>Tài sản sở hữu</span>
+              <strong>${summary.totalOwned} ô (${summary.mortgagedCount} thế chấp)</strong>
+            </div>
+            <div class="metric-card">
+              <span>Có thể thế chấp ngay</span>
+              <strong class="${summary.immediateMortgageTotal > 0 ? 'text-income' : ''}">${summary.immediateMortgageTotal > 0 ? `+${formatMoney(summary.immediateMortgageTotal)}` : '0 tr'}</strong>
+            </div>
+            <div class="metric-card">
+              <span>Tổng cần để chuộc hết</span>
+              <strong class="${summary.totalUnmortgageCost > 0 ? 'text-expense' : ''}">${summary.totalUnmortgageCost > 0 ? `-${formatMoney(summary.totalUnmortgageCost)}` : '0 tr'}</strong>
+            </div>
+          </div>
+
+          <div class="asset-manage-list">${rowsHtml}</div>
+
+          <div class="modal-actions">
+            <button class="btn btn-primary" id="btn-assets-open-trade" type="button">🤝 Mở đổi đất</button>
+            <button class="btn" id="btn-assets-done" type="button">Đóng</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => {
+      this.assetModalOpen = false;
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    };
+    this.modalHost.querySelector('#btn-close-assets')?.addEventListener('click', close);
+    this.modalHost.querySelector('#btn-assets-done')?.addEventListener('click', close);
+    this.modalHost.querySelector('#btn-assets-open-trade')?.addEventListener('click', () => {
+      this.openTradeModal(state, playerId);
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-asset-sell]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onAction(playerId, {
+          type: 'sell_building',
+          tileIndex: Number(btn.dataset.assetSell),
+        });
+      });
+    });
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-asset-mort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onAction(playerId, {
+          type: 'mortgage_property',
+          tileIndex: Number(btn.dataset.assetMort),
+        });
+      });
+    });
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-asset-unmort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onAction(playerId, {
+          type: 'unmortgage_property',
+          tileIndex: Number(btn.dataset.assetUnmort),
+        });
+      });
+    });
+  }
+
   private renderDebtModal(
     state: GameState,
     decisionPlayerId: number | null,
     busy: boolean,
+    isAiTurn: boolean,
   ): void {
     const debt = state.pendingDebts[0];
     const debtor = state.players.find((p) => p.id === debt.debtorId);
@@ -916,49 +1815,105 @@ export class HudOverlay {
 
     const creditor =
       debt.creditorId !== null ? state.players.find((p) => p.id === debt.creditorId) ?? null : null;
+    const debtorCh = this.characters[debtor.id] ?? this.characters[0];
+    const creditorCh = creditor ? this.characters[creditor.id] ?? this.characters[0] : null;
     const canPay = debtor.cash >= debt.amount;
+    const diff = debtor.cash - debt.amount;
+    const summary = buildAssetSummary(state, debtor.id);
+    const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== debtor.id);
 
-    const owned = BOARD_TILES.filter(
-      (t) => isPurchasableTile(t) && state.properties[t.index]?.ownerId === debtor.id,
-    );
+    const actionableRows = summary.rows.filter((r) => r.canSellBuilding || r.canMortgage);
+    const lockedRows = summary.rows.filter((r) => !r.canSellBuilding && !r.canMortgage);
 
-    const assetsHtml = owned
-      .map((t) => {
-        const prop = state.properties[t.index];
-        const canSell = isPropertyTile(t) && canSellBuildingOnTile(state, debtor.id, t.index).ok;
-        const canMort = canMortgageTile(state, debtor.id, t.index).ok;
-        if (!canSell && !canMort) return '';
+    const assetsHtml = actionableRows
+      .map((r) => {
+        const buildText = r.hasHotel ? '🏢 Cao ốc' : r.houses > 0 ? `🏠 ${r.houses} nhà` : '';
         return `
           <div class="debt-asset-row">
-            <span>${escapeHtml(t.name)} ${prop.hasHotel ? '(Cao ốc)' : prop.houses > 0 ? `(${prop.houses} nhà)` : ''}</span>
-            <div style="display:flex;gap:6px;">
-              ${canSell ? `<button class="btn btn-warning btn-sm" data-debt-sell="${t.index}">Bán nhà (+${getSellBuildingRefund(t.index)} tr)</button>` : ''}
-              ${canMort ? `<button class="btn btn-danger btn-sm" data-debt-mort="${t.index}">Thế chấp (+${getMortgageValue(t.index)} tr)</button>` : ''}
+            <div class="debt-asset-info">
+              <div class="asset-manage-title">
+                <span class="prop-dot" style="background:${r.color};"></span>
+                <strong>${escapeHtml(r.name)}</strong>
+                ${buildText ? `<span class="asset-build-tag">${buildText}</span>` : ''}
+              </div>
+              <div class="asset-manage-impact">
+                ${r.canSellBuilding ? `Bán nhà: <strong>+${r.sellBuildingRefund} tr</strong> (giảm tiền thuê). ` : ''}
+                ${r.canMortgage ? `Thế chấp: <strong>+${r.mortgageValue} tr</strong>, ngưng thu thuê (chuộc lại -${r.unmortgageCost} tr).` : ''}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              ${r.canSellBuilding ? `<button class="btn btn-warning btn-sm" data-debt-sell="${r.tileIndex}" ${busy || isAiTurn ? 'disabled' : ''}>Bán nhà (+${r.sellBuildingRefund} tr)</button>` : ''}
+              ${r.canMortgage ? `<button class="btn btn-danger btn-sm" data-debt-mort="${r.tileIndex}" ${busy || isAiTurn ? 'disabled' : ''}>Thế chấp (+${r.mortgageValue} tr)</button>` : ''}
             </div>
           </div>
         `;
       })
-      .filter(Boolean)
       .join('');
+
+    const lockedHtml =
+      lockedRows.length > 0
+        ? `<div class="debt-locked-note">Không thể thanh lý ngay: ${lockedRows.map((r) => `${escapeHtml(r.name)} (${r.mortgaged ? 'đã thế chấp' : escapeHtml(r.mortgageDisabledReason ?? 'đang khóa')})`).join(' • ')}</div>`
+        : '';
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
-        <div class="modal-card">
-          <h2 class="modal-title" style="color:#b91c1c;">⚠️ Thiếu tiền trả nợ</h2>
-          <p class="modal-subtitle">
-            <strong>${escapeHtml(debtor.name)}</strong> cần trả <strong>${debt.amount} tr</strong>
-            cho <strong>${creditor ? escapeHtml(creditor.name) : 'Ngân hàng'}</strong> (${escapeHtml(debt.reason)})
-          </p>
-          <div style="text-align:center;font-size:19px;font-weight:800;">
-            Tiền mặt hiện có: <span style="color:${canPay ? '#15803d' : '#dc2626'};">${formatMoney(debtor.cash)}</span>
+        <div class="modal-card xl">
+          <div class="dialog-debt-banner">
+            <div class="debt-parties">
+              <img class="header-avatar" src="${this.avatarUris[debtor.id]}" alt="${escapeHtml(debtor.name)}" style="border-color:${debtorCh.color};background:${debtorCh.accentColor};" />
+              <div>
+                <div class="dialog-banner-eyebrow">⚠️ XỬ LÝ KHOẢN NỢ ${state.pendingDebts.length > 1 ? `(1/${state.pendingDebts.length} khoản đang chờ)` : ''}</div>
+                <h2 class="dialog-banner-title">${escapeHtml(debtor.name)} nợ ${creditor ? escapeHtml(creditor.name) : 'Ngân hàng'}</h2>
+                <div class="dialog-banner-sub">Lý do: ${escapeHtml(debt.reason)}</div>
+              </div>
+            </div>
+            ${
+              creditor && creditorCh
+                ? `<div class="debt-creditor-badge">
+                    <span>Chủ nợ</span>
+                    <strong style="color:#ffffff;">${escapeHtml(creditor.name)}</strong>
+                  </div>`
+                : `<div class="debt-creditor-badge"><span>Chủ nợ</span><strong>Ngân hàng</strong></div>`
+            }
           </div>
 
-          ${assetsHtml ? `<div class="debt-assets-list">${assetsHtml}</div>` : '<div style="text-align:center;color:#64748b;font-weight:700;">Không còn nhà hoặc đất chưa thế chấp để bán.</div>'}
-
-          <div class="modal-actions">
-            <button class="btn btn-success btn-lg" id="btn-pay-debt" type="button" ${busy || !canPay ? 'disabled' : ''}>Trả nợ ${debt.amount} tr</button>
-            <button class="btn btn-danger" id="btn-bankrupt" type="button" ${busy ? 'disabled' : ''}>Tuyên bố phá sản</button>
+          <div class="stats-4-grid">
+            <div class="metric-card">
+              <span>Cần trả</span>
+              <strong class="text-expense">-${formatMoney(debt.amount)}</strong>
+            </div>
+            <div class="metric-card">
+              <span>Tiền mặt hiện có</span>
+              <strong class="${canPay ? 'text-income' : 'text-expense'}">${formatMoney(debtor.cash)}</strong>
+            </div>
+            <div class="metric-card">
+              <span>${canPay ? 'Sau khi trả còn' : 'Còn thiếu'}</span>
+              <strong class="${canPay ? 'text-income' : 'text-expense'}">${canPay ? formatMoney(diff) : formatMoney(Math.abs(diff))}</strong>
+            </div>
+            <div class="metric-card">
+              <span>Thanh lý hết thu thêm</span>
+              <strong>+${formatMoney(summary.maxLiquidatableCash)}</strong>
+            </div>
           </div>
+
+          ${
+            assetsHtml
+              ? `<div class="debt-assets-list">${assetsHtml}</div>`
+              : '<div class="mini-empty" style="text-align:center;padding:10px 0;">Không còn nhà hoặc ô đất chưa thế chấp có thể thanh lý ngay.</div>'
+          }
+          ${lockedHtml}
+
+          ${
+            isAiTurn
+              ? `<div class="ai-wait-banner">🤖 Đang chờ <strong style="color:${debtorCh.color};">${escapeHtml(debtor.name)}</strong> xử lý khoản nợ ${formatMoney(debt.amount)}...</div>`
+              : `<div class="modal-actions">
+                  <button class="btn btn-success btn-lg" id="btn-pay-debt" type="button" ${busy || !canPay ? 'disabled' : ''}>
+                    ${canPay ? `✅ Trả nợ ${debt.amount} tr (còn ${diff} tr)` : `Cần thêm ${Math.abs(diff)} tr để trả`}
+                  </button>
+                  <button class="btn btn-primary" id="btn-debt-trade" type="button" ${busy || aliveOthers.length === 0 ? 'disabled' : ''}>🤝 Đổi đất gom tiền</button>
+                  <button class="btn btn-danger" id="btn-bankrupt" type="button" ${busy ? 'disabled' : ''}>Tuyên bố phá sản...</button>
+                </div>`
+          }
         </div>
       </div>
     `;
@@ -981,12 +1936,122 @@ export class HudOverlay {
       });
     });
 
+    this.modalHost.querySelector('#btn-debt-trade')?.addEventListener('click', () => {
+      this.openTradeModal(state, debtor.id);
+    });
+
     this.modalHost.querySelector('#btn-pay-debt')?.addEventListener('click', () => {
       this.callbacks.onAction(debtor.id, { type: 'pay_debt' });
     });
 
     this.modalHost.querySelector('#btn-bankrupt')?.addEventListener('click', () => {
-      this.callbacks.onAction(debtor.id, { type: 'declare_bankruptcy' });
+      this.bankruptcyConfirmOpen = true;
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    });
+  }
+
+  private renderBankruptcyConfirmModal(
+    state: GameState,
+    debtorId: number,
+    debt: GameState['pendingDebts'][number],
+    busy: boolean,
+  ): void {
+    const bp = buildBankruptcyPreview(state, debtorId, debt);
+    const debtorCh = this.characters[debtorId] ?? this.characters[0];
+    const creditorCh = bp.creditorId !== null ? this.characters[bp.creditorId] ?? this.characters[0] : null;
+
+    const tilesHtml =
+      bp.tiles.length === 0
+        ? '<div class="mini-empty">Không sở hữu ô đất nào.</div>'
+        : `<div class="bankrupt-chips">
+            ${bp.tiles
+              .map(
+                (t) => `
+                <span class="prop-chip ${t.mortgaged ? 'mortgaged' : ''}">
+                  <span class="prop-dot" style="background:${t.color};"></span>
+                  <span>${escapeHtml(t.name)}${t.hasHotel ? ' 🏢' : t.houses > 0 ? ` ${'🏠'.repeat(t.houses)}` : ''}${t.mortgaged ? ' (TC)' : ''}</span>
+                </span>`,
+              )
+              .join('')}
+          </div>`;
+
+    const avoidableBanner = bp.canAvoidBankruptcy
+      ? `<div class="inline-warning">⚠️ Bạn vẫn có thể xoay đủ <strong>${formatMoney(bp.maxCashIfLiquidated)}</strong> (vượt khoản nợ ${formatMoney(bp.debtAmount)}) nếu bán nhà hoặc thế chấp! Hãy cân nhắc trước khi phá sản.</div>`
+      : `<div class="debt-locked-note" style="background:#fef2f2;border-color:#fca5a5;color:#991b1b;">Ngay cả khi bán nhà và thế chấp hết (${formatMoney(bp.maxCashIfLiquidated)}) vẫn không đủ trả ${formatMoney(bp.debtAmount)} (trừ khi đổi đất được hỗ trợ).</div>`;
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card xl">
+          <div class="dialog-debt-banner">
+            <div class="debt-parties">
+              <img class="header-avatar" src="${this.avatarUris[debtorId]}" alt="${escapeHtml(bp.debtorName)}" style="border-color:${debtorCh.color};background:${debtorCh.accentColor};" />
+              <div>
+                <div class="dialog-banner-eyebrow">🚨 XÁC NHẬN KHÔNG THỂ HOÀN TÁC</div>
+                <h2 class="dialog-banner-title">Tuyên bố phá sản?</h2>
+                <div class="dialog-banner-sub">${escapeHtml(bp.debtorName)} nợ ${formatMoney(bp.debtAmount)} cho ${escapeHtml(bp.creditorName)} (${escapeHtml(bp.debtReason)})</div>
+              </div>
+            </div>
+            ${
+              creditorCh
+                ? `<img class="header-avatar" src="${this.avatarUris[bp.creditorId!]}" alt="${escapeHtml(bp.creditorName)}" style="border-color:${creditorCh.color};background:${creditorCh.accentColor};" />`
+                : '<div class="debt-creditor-badge"><span>Xử lý bởi</span><strong>Ngân hàng</strong></div>'
+            }
+          </div>
+
+          ${avoidableBanner}
+
+          <div class="trade-columns">
+            <div class="trade-col trade-col-give">
+              <div class="trade-col-head">
+                <strong class="text-expense">${escapeHtml(bp.debtorName)} MẤT</strong>
+                <span>Loại khỏi ván đấu</span>
+              </div>
+              <div class="summary-asset-row"><span>💵</span><span class="summary-asset-name">Tiền mặt hiện có</span><strong class="${bp.cashBefore > 0 ? 'text-expense' : ''}">${bp.cashBefore > 0 ? `-${formatMoney(bp.cashBefore)}` : '0 tr'}</strong></div>
+              <div class="summary-asset-row"><span>🏗️</span><span class="summary-asset-name">Nhà / cao ốc bị thanh lý (50%)</span><strong class="${bp.buildingRefund > 0 ? 'text-expense' : ''}">${bp.buildingRefund > 0 ? `-${formatMoney(bp.buildingRefund)}` : '0 tr'}</strong></div>
+              <div class="summary-asset-row"><span>🎫</span><span class="summary-asset-name">Thẻ thoát kẹt xe</span><strong class="${bp.jailFreeCardCount > 0 ? 'text-expense' : ''}">${bp.jailFreeCardCount > 0 ? `-${bp.jailFreeCardCount} thẻ` : '0 thẻ'}</strong></div>
+              <div style="margin-top:4px;font-size:13px;font-weight:700;color:#1e293b;">Toàn bộ ${bp.tiles.length} ô đất:</div>
+              ${tilesHtml}
+            </div>
+
+            <div class="trade-col trade-col-get">
+              <div class="trade-col-head">
+                <strong class="${bp.isBankCreditor ? '' : 'text-income'}">${bp.isBankCreditor ? 'NGÂN HÀNG XỬ LÝ' : `${escapeHtml(bp.creditorName)} ĐƯỢC`}</strong>
+                <span>Còn ${bp.remainingPlayersAfter} người chơi</span>
+              </div>
+              ${
+                bp.isBankCreditor
+                  ? `
+                    <div class="summary-asset-row"><span>🔨</span><span class="summary-asset-name">Đem đấu giá toàn bộ ô đất</span><strong>${bp.tiles.length} ô</strong></div>
+                    <div class="summary-asset-row"><span>🔓</span><span class="summary-asset-name">Tất cả ô được giải chấp &amp; xóa nhà</span><strong>Trống</strong></div>
+                    <div class="summary-asset-row"><span>🎫</span><span class="summary-asset-name">Thẻ thoát kẹt trả về chồng bỏ</span><strong>${bp.jailFreeCardCount} thẻ</strong></div>
+                  `
+                  : `
+                    <div class="summary-asset-row"><span>💵</span><span class="summary-asset-name">Tổng tiền mặt nhận (gồm thanh lý nhà)</span><strong class="${bp.totalCashLost > 0 ? 'text-income' : ''}">${bp.totalCashLost > 0 ? `+${formatMoney(bp.totalCashLost)}` : '0 tr'}</strong></div>
+                    <div class="summary-asset-row"><span>🏠</span><span class="summary-asset-name">Quyền sở hữu đất (giữ thế chấp nếu có)</span><strong>${bp.tiles.length > 0 ? `+${bp.tiles.length} ô` : '0 ô'}</strong></div>
+                    <div class="summary-asset-row"><span>🎫</span><span class="summary-asset-name">Thẻ thoát kẹt xe nhận</span><strong>${bp.jailFreeCardCount > 0 ? `+${bp.jailFreeCardCount} thẻ` : '0 thẻ'}</strong></div>
+                  `
+              }
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button class="btn btn-primary btn-lg" id="btn-cancel-bankrupt" type="button">← Quay lại xử lý nợ</button>
+            <button class="btn btn-danger btn-lg" id="btn-confirm-bankrupt" type="button" ${busy ? 'disabled' : ''}>🚨 Xác nhận phá sản</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.modalHost.querySelector('#btn-cancel-bankrupt')?.addEventListener('click', () => {
+      this.bankruptcyConfirmOpen = false;
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    });
+
+    this.modalHost.querySelector('#btn-confirm-bankrupt')?.addEventListener('click', () => {
+      this.bankruptcyConfirmOpen = false;
+      this.callbacks.onAction(debtorId, { type: 'declare_bankruptcy' });
     });
   }
 

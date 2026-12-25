@@ -206,8 +206,10 @@ export class GameController {
 
     const baseDelay = AI_DIFFICULTIES[slot.difficulty].uiDelayMs;
     const delay =
-      this.state.phase === 'auction' || this.state.phase === 'debt'
-        ? Math.max(220, Math.round(baseDelay * 0.55))
+      this.state.phase === 'auction' ||
+      this.state.phase === 'debt' ||
+      this.state.phase === 'trade_response'
+        ? Math.max(450, Math.round(baseDelay * 0.85))
         : baseDelay;
 
     this.aiTimer = window.setTimeout(() => {
