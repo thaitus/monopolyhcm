@@ -81,8 +81,10 @@ export class GameController {
 
     this.scene = new BoardScene({
       onTileClick: (tileIndex) => this.handleSelectTile(tileIndex),
+      onDiceClick: () => this.tryRollDiceShortcut(),
       onReady: () => {
         this.scene.syncStateImmediate(this.state);
+        this.syncCanRollState();
       },
     });
 
@@ -91,7 +93,7 @@ export class GameController {
       parent: this.phaserRoot,
       width: STAGE_WIDTH,
       height: STAGE_HEIGHT,
-      backgroundColor: '#7DD3FC',
+      backgroundColor: '#DCEEF8',
       antialias: true,
       scale: {
         mode: Phaser.Scale.NONE,
@@ -101,6 +103,7 @@ export class GameController {
 
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
 
     this.renderHud();
     this.hud.showSetupModal();
@@ -108,12 +111,62 @@ export class GameController {
 
   destroy(): void {
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
     if (this.cardToastTimer !== null) {
       window.clearTimeout(this.cardToastTimer);
     }
     this.clearAiTimers();
     this.game.destroy(true);
   }
+
+  private getHumanRollPlayerId(): number | null {
+    if (this.setupOpen || this.busy || this.state.phase === 'game_over') {
+      return null;
+    }
+    const canRollPhase =
+      this.state.phase === 'pre_roll' ||
+      (this.state.phase === 'post_roll' && this.state.extraRollEarned);
+    if (!canRollPhase) {
+      return null;
+    }
+    const decisionId = getDecisionPlayerId(this.state);
+    if (decisionId === null) return null;
+    if (this.playerConfigs[decisionId]?.isAi) return null;
+    return decisionId;
+  }
+
+  private syncCanRollState(): void {
+    this.scene.setCanRoll(this.getHumanRollPlayerId() !== null);
+  }
+
+  private tryRollDiceShortcut(): void {
+    const playerId = this.getHumanRollPlayerId();
+    if (playerId === null) return;
+    void this.handleAction(playerId, { type: 'roll_dice' });
+  }
+
+  private handleKeyDown = (event: KeyboardEvent): void => {
+    if (event.code !== 'Space' && event.key !== ' ') return;
+    if (event.repeat) return;
+
+    const target = event.target as HTMLElement | null;
+    if (target) {
+      const tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+        return;
+      }
+      // Nếu người dùng đang focus vào một nút bấm cụ thể khác, để hành vi Space mặc định
+      if (tag === 'BUTTON') {
+        return;
+      }
+    }
+
+    const playerId = this.getHumanRollPlayerId();
+    if (playerId === null) return;
+
+    event.preventDefault();
+    void this.handleAction(playerId, { type: 'roll_dice' });
+  };
 
   private clearAiTimers(): void {
     if (this.aiTimer !== null) {
@@ -190,6 +243,7 @@ export class GameController {
     this.selectedTileIndex = null;
     this.scene.setSelectedTile(null);
     this.dismissCardToast();
+    this.syncCanRollState();
     this.hud.showSetupModal();
   }
 
@@ -244,12 +298,9 @@ export class GameController {
     this.activeCardToastId = cardId;
     if (this.cardToastTimer !== null) {
       window.clearTimeout(this.cardToastTimer);
-    }
-    this.cardToastTimer = window.setTimeout(() => {
-      this.activeCardToastId = null;
       this.cardToastTimer = null;
-      this.renderHud();
-    }, 6500);
+    }
+    // Giữ thẻ vừa rút ở ô chuyên dụng giữa bàn cho tới khi rút thẻ mới hoặc người chơi bấm Đóng
   }
 
   private async handleAction(playerId: number, action: GameAction): Promise<void> {
@@ -322,6 +373,7 @@ export class GameController {
   }
 
   private renderHud(): void {
+    this.syncCanRollState();
     this.hud.render(this.state, {
       busy: this.busy,
       errorMessage: this.errorMessage,

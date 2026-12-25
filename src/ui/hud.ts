@@ -25,9 +25,11 @@ import {
   isPropertyTile,
   isPurchasableTile,
   type GameAction,
+  type GameLogEntry,
   type GameState,
 } from '../core';
-import { buildCharacterSvg, svgToDataUri } from '../assets/svgs';
+import { getCharacterPortraitSrc } from '../assets/portraits';
+import { CARD_SLOT_RECT } from '../game/layout';
 
 export interface AiSlotConfig {
   isAi: boolean;
@@ -87,8 +89,8 @@ export class HudOverlay {
   private avatarUris: string[];
   private expressionAvatarUris: Record<AiExpression, string>[];
 
-  private leftCol!: HTMLElement;
-  private rightCol!: HTMLElement;
+  private leftPlayersHost!: HTMLElement;
+  private rightPlayersHost!: HTMLElement;
   private logList!: HTMLElement;
   private actionStatus!: HTMLElement;
   private actionButtons!: HTMLElement;
@@ -106,7 +108,7 @@ export class HudOverlay {
     this.expressionAvatarUris = this.characters.map((c) => {
       const map = {} as Record<AiExpression, string>;
       for (const expr of expressions) {
-        map[expr] = svgToDataUri(buildCharacterSvg(c, 84, expr));
+        map[expr] = getCharacterPortraitSrc(c, 256, expr);
       }
       return map;
     });
@@ -116,25 +118,27 @@ export class HudOverlay {
 
   private buildShell(): void {
     this.root.innerHTML = `
-      <div class="side-column side-left" id="hud-left"></div>
-      <div class="side-column side-right" id="hud-right"></div>
-
-      <div class="bottom-bar">
+      <div class="side-column side-left">
+        <div class="side-players-slot" id="hud-left-players"></div>
         <div class="log-panel hud-interactive">
           <div class="panel-heading">
             <span>📜 Nhật ký Sài Gòn</span>
-            <span id="hud-turn-hint" style="font-size:13px; color:#64748b;">Bấm vào ô đất để xem & xây nhà</span>
+            <span class="panel-heading-hint">Thu xanh • Chi đỏ</span>
           </div>
           <div class="log-list" id="hud-log"></div>
         </div>
+      </div>
 
+      <div class="side-column side-right">
+        <div class="side-players-slot" id="hud-right-players"></div>
         <div class="action-panel hud-interactive">
           <div class="panel-heading">
             <span>🎮 Bảng hành động</span>
-            <span id="hud-phase-label" style="font-size:13px; color:#0369a1;"></span>
+            <span id="hud-phase-label" class="panel-heading-phase"></span>
           </div>
           <div class="action-status" id="hud-action-status"></div>
           <div class="action-buttons" id="hud-action-buttons"></div>
+          <div class="action-tip">Bấm xúc xắc giữa bàn hoặc phím <kbd>Space</kbd> để đổ.</div>
         </div>
       </div>
 
@@ -143,8 +147,8 @@ export class HudOverlay {
       <div id="hud-modal-host"></div>
     `;
 
-    this.leftCol = this.root.querySelector('#hud-left')!;
-    this.rightCol = this.root.querySelector('#hud-right')!;
+    this.leftPlayersHost = this.root.querySelector('#hud-left-players')!;
+    this.rightPlayersHost = this.root.querySelector('#hud-right-players')!;
     this.logList = this.root.querySelector('#hud-log')!;
     this.actionStatus = this.root.querySelector('#hud-action-status')!;
     this.actionButtons = this.root.querySelector('#hud-action-buttons')!;
@@ -160,7 +164,7 @@ export class HudOverlay {
       .map(
         (ch, idx) => `
           <div class="setup-player">
-            <img src="${this.avatarUris[idx]}" alt="${escapeHtml(ch.defaultName)}" />
+            <img src="${this.avatarUris[idx]}" alt="${escapeHtml(ch.defaultName)}" style="background:${ch.accentColor};" />
             <div class="setup-input-group">
               <label for="player-name-${idx}">Người chơi ${idx + 1} • ${escapeHtml(ch.roleTitle)}</label>
               <input
@@ -191,7 +195,7 @@ export class HudOverlay {
       <div class="modal-backdrop hud-interactive">
         <div class="modal-card wide">
           <h1 class="modal-title">🏙️ Trùm Phố Sài Gòn</h1>
-          <p class="modal-subtitle">Giai đoạn 3 • 1 người chơi đấu 3 AI (hoặc tùy chỉnh người / AI)</p>
+          <p class="modal-subtitle">1 người chơi đấu 3 AI (hoặc tùy chỉnh người / AI)</p>
 
           <div class="setup-grid">
             ${cardsHtml}
@@ -291,23 +295,23 @@ export class HudOverlay {
     const rightHeader = `
       <div class="side-header hud-interactive">
         <div class="game-meta-row">
-          <span class="bank-pill">🏠 ${state.bank.houses}/${GAME_RULES.bankHouses} nhà</span>
-          <span class="bank-pill" style="background:#fee2e2;color:#991b1b;border-color:#fca5a5;">🏢 ${state.bank.hotels}/${GAME_RULES.bankHotels} cao ốc</span>
+          <span class="bank-pill">🏠 ${state.bank.houses}/${GAME_RULES.bankHouses}</span>
+          <span class="bank-pill bank-pill-hotel">🏢 ${state.bank.hotels}/${GAME_RULES.bankHotels}</span>
         </div>
       </div>
     `;
 
-    this.leftCol.innerHTML =
+    this.leftPlayersHost.innerHTML =
       leftHeader +
       this.renderPlayerCard(state, 0, decisionPlayerId, configs[0], speechMap[0]) +
       this.renderPlayerCard(state, 1, decisionPlayerId, configs[1], speechMap[1]);
 
-    this.rightCol.innerHTML =
+    this.rightPlayersHost.innerHTML =
       rightHeader +
       this.renderPlayerCard(state, 2, decisionPlayerId, configs[2], speechMap[2]) +
       this.renderPlayerCard(state, 3, decisionPlayerId, configs[3], speechMap[3]);
 
-    this.leftCol.querySelector('#btn-new-game')?.addEventListener('click', () => {
+    this.leftPlayersHost.querySelector('#btn-new-game')?.addEventListener('click', () => {
       this.callbacks.onNewGameRequest();
     });
 
@@ -396,7 +400,7 @@ export class HudOverlay {
     return `
       <div class="player-card hud-interactive ${isActive ? 'active' : ''} ${player.bankrupt ? 'bankrupt' : ''}">
         <div class="player-top">
-          <div class="player-avatar" style="border-color:${ch.color};">
+          <div class="player-avatar" style="border-color:${ch.color};background:${ch.accentColor};">
             <img src="${avatarSrc}" alt="${escapeHtml(player.name)}" />
           </div>
           <div class="player-title-wrap">
@@ -428,19 +432,84 @@ export class HudOverlay {
     `;
   }
 
+  private classifyLogFlow(entry: GameLogEntry): 'income' | 'expense' | 'neutral' {
+    const msg = entry.message;
+    switch (entry.type) {
+      case 'buy':
+      case 'build':
+      case 'rent':
+      case 'tax':
+      case 'debt':
+      case 'bankruptcy':
+        return 'expense';
+      case 'sell':
+        return 'income';
+      case 'mortgage':
+        return msg.includes('thế chấp') ? 'income' : 'expense';
+      case 'move':
+        return msg.includes('nhận ') ? 'income' : 'neutral';
+      case 'card':
+        if (msg.includes('nhận ')) return 'income';
+        if (msg.includes('sửa chữa') || msg.includes('phải trả') || msg.includes('nộp ')) {
+          return 'expense';
+        }
+        return 'neutral';
+      case 'jail':
+        return msg.includes('trả ') ? 'expense' : 'neutral';
+      case 'auction':
+        return msg.includes('thắng đấu giá') ? 'expense' : 'neutral';
+      default:
+        return 'neutral';
+    }
+  }
+
+  private formatLogMessageHtml(
+    entry: GameLogEntry,
+    playerMeta: ReadonlyArray<{ name: string; color: string }>,
+  ): string {
+    const escapedPlayers = playerMeta
+      .filter((p) => p.name.length > 0)
+      .sort((a, b) => b.name.length - a.name.length);
+
+    let html = escapeHtml(entry.message);
+    if (escapedPlayers.length === 0) return html;
+
+    // Dùng token tạm để không thay thế lồng nhau khi tên người chơi giống nhau một phần
+    const placeholders: string[] = [];
+    for (const p of escapedPlayers) {
+      const escapedName = escapeHtml(p.name);
+      if (!html.includes(escapedName)) continue;
+      const idx = placeholders.length;
+      placeholders.push(`<strong class="log-actor" style="color:${p.color};">${escapedName}</strong>`);
+      html = html.split(escapedName).join(`\u0000${idx}\u0000`);
+    }
+
+    placeholders.forEach((replacement, idx) => {
+      html = html.split(`\u0000${idx}\u0000`).join(replacement);
+    });
+    return html;
+  }
+
   private renderLog(state: GameState): void {
     if (state.log.length === this.lastLogLength) return;
     this.lastLogLength = state.log.length;
 
-    const recent = state.log.slice(-60);
+    const playerMeta = state.players.map((p) => ({
+      name: p.name,
+      color: this.characters[p.id]?.color ?? '#1E293B',
+    }));
+
+    const recent = state.log.slice(-80);
     this.logList.innerHTML = recent
-      .map(
-        (entry) => `
-          <div class="log-item log-${entry.type}">
-            <span class="log-round">[V${entry.round}]</span>${escapeHtml(entry.message)}
+      .map((entry) => {
+        const flow = this.classifyLogFlow(entry);
+        const formattedMsg = this.formatLogMessageHtml(entry, playerMeta);
+        return `
+          <div class="log-item log-${entry.type} log-flow-${flow}">
+            <span class="log-round">[V${entry.round}]</span>${formattedMsg}
           </div>
-        `,
-      )
+        `;
+      })
       .join('');
     this.logList.scrollTop = this.logList.scrollHeight;
   }
@@ -512,18 +581,18 @@ export class HudOverlay {
       } else {
         html += `<button class="btn btn-success btn-lg" data-act="end_turn" ${disabledAttr}>➡️ Kết thúc lượt</button>`;
       }
-      html += `<span style="font-size:15px;color:#475569;font-weight:700;">Mẹo: bấm vào ô đất bạn sở hữu để xây nhà hoặc thế chấp.</span>`;
+      html += `<div class="action-subnote">Bấm vào ô đất sở hữu để xây nhà hoặc thế chấp.</div>`;
     } else if (state.phase === 'auction') {
-      html += `<span style="font-size:16px;color:#5b21b6;font-weight:800;">Đang mở bảng đấu giá ở giữa màn hình...</span>`;
+      html += `<div class="action-subnote phase-auction">Đang mở bảng đấu giá ở giữa màn hình...</div>`;
     } else if (state.phase === 'debt') {
-      html += `<span style="font-size:16px;color:#b91c1c;font-weight:800;">Đang mở bảng xử lý nợ...</span>`;
+      html += `<div class="action-subnote phase-debt">Đang mở bảng xử lý nợ...</div>`;
     } else if (state.phase === 'trade_response' && state.pendingTrade) {
       const offer = state.pendingTrade.offer;
       const fromPlayer = state.players.find((p) => p.id === offer.fromPlayerId);
       const giveNames = offer.offerTileIndices.map((i) => getTile(i).name).join(', ');
       const reqNames = offer.requestTileIndices.map((i) => getTile(i).name).join(', ');
       const summary = `${fromPlayer?.name ?? 'Đối thủ'} đưa [${giveNames || 'không có đất'}${offer.offerCash > 0 ? ` + ${offer.offerCash} tr` : ''}] đổi [${reqNames || 'không có đất'}${offer.requestCash > 0 ? ` + ${offer.requestCash} tr` : ''}]`;
-      html += `<span style="font-size:15px;font-weight:700;color:#0f172a;">${escapeHtml(summary)}</span>`;
+      html += `<div class="action-subnote">${escapeHtml(summary)}</div>`;
       html += `<button class="btn btn-success btn-sm" data-act="accept_trade" ${disabledAttr}>Đồng ý đổi</button>`;
       html += `<button class="btn btn-danger btn-sm" data-act="reject_trade" ${disabledAttr}>Từ chối</button>`;
     }
@@ -557,15 +626,19 @@ export class HudOverlay {
     }
     const card = getCardById(cardId);
     const isFate = card.id.startsWith('fate_');
-    const deckLabel = isFate ? 'Khí vận' : 'Cơ hội';
+    const deckLabel = isFate ? 'KHÍ VẬN' : 'CƠ HỘI';
 
     this.toastHost.innerHTML = `
-      <div class="card-toast hud-interactive ${isFate ? 'fate' : ''}">
-        <div>
-          <div class="card-toast-title">${isFate ? '🎴' : '❓'} ${deckLabel}: ${escapeHtml(card.title)}</div>
-          <div class="card-toast-desc">${escapeHtml(card.description)}</div>
+      <div
+        class="card-toast hud-interactive ${isFate ? 'fate' : ''}"
+        style="left:${CARD_SLOT_RECT.x}px;top:${CARD_SLOT_RECT.y}px;width:${CARD_SLOT_RECT.w}px;height:${CARD_SLOT_RECT.h}px;"
+      >
+        <div class="card-toast-head">
+          <span class="card-toast-badge">${isFate ? '🎴' : '❓'} ${deckLabel}</span>
+          <button class="btn btn-sm card-toast-close" id="btn-dismiss-card" type="button">Đóng</button>
         </div>
-        <button class="btn btn-sm" id="btn-dismiss-card" type="button">Đóng</button>
+        <div class="card-toast-title">${escapeHtml(card.title)}</div>
+        <div class="card-toast-desc">${escapeHtml(card.description)}</div>
       </div>
     `;
     this.toastHost.querySelector('#btn-dismiss-card')?.addEventListener('click', () => {

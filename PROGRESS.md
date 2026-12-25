@@ -50,3 +50,21 @@ Giai đoạn 3 (AI và 3 tính cách) đã đạt, đã được duyệt, commit
   - **2 Khó vs 2 Dễ (`7700001`):** hoàn tất 999, hòa 1, lỗi 0, TB 57,19 vòng (ván kết thúc 56,75); **Khó `705/999` (70,57% — ĐẠT ≥ 60%)**, Dễ `294/999` (29,43%).
   - **2 Khó vs 2 Thường (`7800001`):** hoàn tất 990, hòa 10, lỗi 0, TB 62,49 vòng (ván kết thúc 58,07); **Khó `546/990` (55,15% — ĐẠT ≥ 55%)**, Thường `444/990` (44,85%).
 - `tests/ai.test.ts`, `tests/aiSimulation.test.ts`, `tests/aiDifficultySimulation.test.ts`, `tests/aiDifficultyHoldout.test.ts` và `npm run build` đều đạt. Giai đoạn 3 đã được duyệt, commit và push. Chưa bắt đầu Giai đoạn 4.
+- **Đợt chỉnh giao diện theo `docs/ART.md` (ĐÃ DUYỆT, commit và push — chưa bắt đầu Giai đoạn 4):**
+  - Không sửa `src/core/` và `src/ai/`.
+  - Giữ nguyên chân dung SVG cũ trong `src/assets/svgs.ts`, gom qua `src/assets/portraits.ts` (`PORTRAIT_FILE_OVERRIDES`) để dễ thay file PNG 256×256 sau này.
+  - Cài `@fontsource/baloo-2` (700, 800) và `@fontsource/be-vietnam-pro` (500–700), chờ `document.fonts` nạp xong trong `src/main.ts` trước khi dựng Phaser canvas; dùng `tabular-nums` cho số liệu/giá/nhật ký.
+  - Bàn cờ phóng lên `1034×1034 px` (góc `130`, cạnh `86`, dải màu `20`) trên khung `1920×1080`; chuyển **Nhật ký Sài Gòn** sang cột trái và **Bảng hành động** sang cột phải (cả hai cột `411×1034`).
+  - Tên 40 ô luôn nằm ngang, tối đa 2 dòng, cỡ tối thiểu `14px` ở `1920×1080`.
+  - Ô Trạm kẹt xe (`#10`) tách riêng vùng **`KẸT XE`** và lối **`ĐI NGANG`**, phân nhóm quân cờ theo `inJail`.
+  - Cụm xúc xắc giữa bàn bấm trực tiếp được + hỗ trợ phím `Space`, vẫn giữ nút `Đổ xúc xắc`.
+  - Dịu hóa tranh Sài Gòn giữa bàn, dành riêng vùng thẻ vừa rút giữa hai chồng bài Cơ hội / Khí vận (giữ thẻ cho tới khi rút thẻ mới hoặc bấm Đóng).
+  - Nhật ký phân màu thu xanh (`#16A34A`) / chi đỏ (`#DC2626`) và in đậm tên nhân vật.
+  - Dấu chủ sở hữu đặt thành **kẹp màu nhỏ ở mép ngoài khung bàn cờ** (`M`, `6`, `4`, `7`) tách biệt hẳn kiểu quân cờ tròn (`getOwnerMarkerRect`).
+  - Phân vùng rõ `labelRect` / `priceRect` / `tokenZoneRect` cho **cả 40 ô** trong `src/game/layout.ts` (`getTileZones`, `getTokenPlacement`), thu gọn & xếp hàng ngang `1×4` hoặc lưới `2×2` để 1–4 quân cờ không bao giờ che tên ô hay giá.
+  - Bổ sung test hình học kiểm tra đủ **40 ô × 1–4 quân cờ** (gồm cả `inJail=true/false` trên ô `#10`) trong `tests/layout.test.ts`.
+  - Chỉnh `resolution: 2`, `padding` và đổi dòng `"Bấm để đổ (Space)"` sang `Be Vietnam Pro` để dấu tiếng Việt (`Ù`, `Ố`, `Ờ`, `Ỉ`, `Ồ`, `ấ`, `ể`, `ổ`) sắc nét, không dính/cắt.
+  - Cập nhật màu nhóm N1–N8 và bảng màu theo đúng `docs/ART.md`.
+  - **Đã gắn 4 chân dung PNG từ `src/assets/characters/`:** tách sạch viền trắng & đốm sáng góc rời (riêng đốm của Anh Bảy chạm tay áo nên giữ nguyên để không cắt mất áo), xuất 4 chân dung **`256×256`** (`17.4–27.3 KB`) và 4 quân cờ cắt sát mặt tròn **`96×96`** (`17.4–21.5 KB`) vào `src/assets/characters/processed/`, gắn qua `src/assets/portraits.ts` (đã thêm `src/assets/characters/*.png` vào `.gitignore`, chỉ commit `processed/`).
+  - Bỏ chữ `"Giai đoạn 3 • "` trong dòng phụ đề màn chọn nhân vật (`src/ui/hud.ts`).
+  - Kiểm tra: `npm run build` đạt (không tham chiếu ảnh gốc), `66/66` test đạt (gồm test quét đủ **40 ô × 1–4 quân cờ**), không sửa `src/core/` và `src/ai/`, đã chụp và duyệt ảnh `1920×1080`. Chưa bắt đầu Giai đoạn 4.

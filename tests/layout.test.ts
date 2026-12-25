@@ -1,13 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BOARD_FRAME_THICKNESS,
+  BOARD_INNER_RECT,
   BOARD_RECT,
+  CARD_SLOT_RECT,
+  DICE_TRAY_RECT,
+  LEFT_PANEL_RECT,
+  RIGHT_PANEL_RECT,
   STAGE_HEIGHT,
   STAGE_WIDTH,
   TILE_RECTS,
   computeStageFit,
+  getJailTokenPlacement,
+  getJailTokenPosition,
+  getJailZoneRects,
   getMovePath,
+  getOwnerMarkerRect,
+  getTileZones,
+  getTokenPlacement,
   getTokenSlotOffset,
+  type Rect,
 } from '../src/game/layout';
+
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return ox > 0 && oy > 0;
+}
 
 describe('Layout bàn cờ 1920×1080 tỉ lệ 16:9', () => {
   it('tạo đủ 40 ô nằm gọn trong khung bàn cờ vuông ở chính giữa', () => {
@@ -134,5 +153,178 @@ describe('Layout bàn cờ 1920×1080 tỉ lệ 16:9', () => {
     expect(Math.abs(ultraWide.width / ultraWide.height - 16 / 9)).toBeLessThan(0.001);
     expect(ultraWide.left).toBeGreaterThan(0);
     expect(ultraWide.top).toBe(0);
+  });
+
+  it('bàn cờ cao khoảng 1000–1040 px và không chồng lấn hai cột bên', () => {
+    expect(BOARD_RECT.h).toBeGreaterThanOrEqual(1000);
+    expect(BOARD_RECT.h).toBeLessThanOrEqual(1040);
+    expect(BOARD_RECT.w).toBe(BOARD_RECT.h);
+
+    // Hai cột bên nằm gọn trong khung 1920×1080 và cách bàn cờ
+    expect(LEFT_PANEL_RECT.x).toBeGreaterThanOrEqual(0);
+    expect(LEFT_PANEL_RECT.x + LEFT_PANEL_RECT.w).toBeLessThan(BOARD_RECT.x);
+    expect(RIGHT_PANEL_RECT.x).toBeGreaterThan(BOARD_RECT.x + BOARD_RECT.w);
+    expect(RIGHT_PANEL_RECT.x + RIGHT_PANEL_RECT.w).toBeLessThanOrEqual(STAGE_WIDTH);
+    expect(LEFT_PANEL_RECT.y + LEFT_PANEL_RECT.h).toBeLessThanOrEqual(STAGE_HEIGHT);
+    expect(RIGHT_PANEL_RECT.y + RIGHT_PANEL_RECT.h).toBeLessThanOrEqual(STAGE_HEIGHT);
+  });
+
+  it('ô Trạm kẹt xe tách riêng vùng "đang kẹt" và lối "đi ngang"', () => {
+    const jailTile = TILE_RECTS[10];
+    const { jailedRect, visitingLeftStrip, visitingBottomStrip } = getJailZoneRects();
+
+    expect(jailedRect.x).toBeGreaterThanOrEqual(jailTile.x);
+    expect(jailedRect.y).toBeGreaterThanOrEqual(jailTile.y);
+    expect(jailedRect.x + jailedRect.w).toBeLessThanOrEqual(jailTile.x + jailTile.w);
+    expect(jailedRect.y + jailedRect.h).toBeLessThanOrEqual(jailTile.y + jailTile.h);
+
+    // Ô đang kẹt không chồng với dải đi ngang bên trái và đáy
+    const overlapLeftX =
+      Math.min(jailedRect.x + jailedRect.w, visitingLeftStrip.x + visitingLeftStrip.w) -
+      Math.max(jailedRect.x, visitingLeftStrip.x);
+    const overlapLeftY =
+      Math.min(jailedRect.y + jailedRect.h, visitingLeftStrip.y + visitingLeftStrip.h) -
+      Math.max(jailedRect.y, visitingLeftStrip.y);
+    expect(overlapLeftX > 0 && overlapLeftY > 0).toBe(false);
+
+    const overlapBottomX =
+      Math.min(jailedRect.x + jailedRect.w, visitingBottomStrip.x + visitingBottomStrip.w) -
+      Math.max(jailedRect.x, visitingBottomStrip.x);
+    const overlapBottomY =
+      Math.min(jailedRect.y + jailedRect.h, visitingBottomStrip.y + visitingBottomStrip.h) -
+      Math.max(jailedRect.y, visitingBottomStrip.y);
+    expect(overlapBottomX > 0 && overlapBottomY > 0).toBe(false);
+
+    // Quân đang kẹt nằm trong jailedRect, quân đi ngang nằm ngoài jailedRect
+    for (let i = 0; i < 4; i += 1) {
+      const jailedPos = getJailTokenPosition(i, 4, true);
+      expect(jailedPos.x).toBeGreaterThan(jailedRect.x);
+      expect(jailedPos.x).toBeLessThan(jailedRect.x + jailedRect.w);
+      expect(jailedPos.y).toBeGreaterThan(jailedRect.y);
+      expect(jailedPos.y).toBeLessThan(jailedRect.y + jailedRect.h);
+
+      const visitPos = getJailTokenPosition(i, 4, false);
+      const insideJailed =
+        visitPos.x > jailedRect.x &&
+        visitPos.x < jailedRect.x + jailedRect.w &&
+        visitPos.y > jailedRect.y &&
+        visitPos.y < jailedRect.y + jailedRect.h;
+      expect(insideJailed).toBe(false);
+    }
+  });
+
+  it('cụm xúc xắc và vùng thẻ vừa rút nằm gọn trong lòng bàn cờ và không chồng nhau', () => {
+    for (const r of [DICE_TRAY_RECT, CARD_SLOT_RECT]) {
+      expect(r.x).toBeGreaterThanOrEqual(BOARD_INNER_RECT.x);
+      expect(r.y).toBeGreaterThanOrEqual(BOARD_INNER_RECT.y);
+      expect(r.x + r.w).toBeLessThanOrEqual(BOARD_INNER_RECT.x + BOARD_INNER_RECT.w);
+      expect(r.y + r.h).toBeLessThanOrEqual(BOARD_INNER_RECT.y + BOARD_INNER_RECT.h);
+    }
+
+    const ox =
+      Math.min(DICE_TRAY_RECT.x + DICE_TRAY_RECT.w, CARD_SLOT_RECT.x + CARD_SLOT_RECT.w) -
+      Math.max(DICE_TRAY_RECT.x, CARD_SLOT_RECT.x);
+    const oy =
+      Math.min(DICE_TRAY_RECT.y + DICE_TRAY_RECT.h, CARD_SLOT_RECT.y + CARD_SLOT_RECT.h) -
+      Math.max(DICE_TRAY_RECT.y, CARD_SLOT_RECT.y);
+    expect(ox > 0 && oy > 0).toBe(false);
+  });
+
+  it('cả 40 ô: 1–4 quân cờ không bao giờ che tên ô, giá tiền hay chồng lên nhau', () => {
+    for (let tileIndex = 0; tileIndex < 40; tileIndex += 1) {
+      const tileRect = TILE_RECTS[tileIndex];
+      const zones = getTileZones(tileIndex);
+      const marker = getOwnerMarkerRect(tileIndex);
+
+      // Kẹp chủ đất đặt ở mép ngoài khung bàn cờ, không đè tên ô, giá tiền hay vùng quân cờ
+      expect(marker.x).toBeGreaterThanOrEqual(BOARD_RECT.x - BOARD_FRAME_THICKNESS);
+      expect(marker.y).toBeGreaterThanOrEqual(BOARD_RECT.y - BOARD_FRAME_THICKNESS);
+      expect(marker.x + marker.w).toBeLessThanOrEqual(
+        BOARD_RECT.x + BOARD_RECT.w + BOARD_FRAME_THICKNESS,
+      );
+      expect(marker.y + marker.h).toBeLessThanOrEqual(
+        BOARD_RECT.y + BOARD_RECT.h + BOARD_FRAME_THICKNESS,
+      );
+      expect(rectsOverlap(marker, zones.labelRect), `tile ${tileIndex} marker vs label`).toBe(
+        false,
+      );
+      if (zones.priceRect) {
+        expect(rectsOverlap(marker, zones.priceRect), `tile ${tileIndex} marker vs price`).toBe(
+          false,
+        );
+      }
+      expect(
+        rectsOverlap(marker, zones.tokenZoneRect),
+        `tile ${tileIndex} marker vs tokenZone`,
+      ).toBe(false);
+
+      // Kiểm tra mọi trường hợp có 1, 2, 3, hoặc 4 quân cờ trên ô
+      for (let count = 1; count <= 4; count += 1) {
+        const modes = tileIndex === 10 ? [true, false] : [false];
+        for (const inJail of modes) {
+          const placedRects: Rect[] = [];
+          for (let slot = 0; slot < count; slot += 1) {
+            const p =
+              tileIndex === 10
+                ? getJailTokenPlacement(slot, count, inJail)
+                : getTokenPlacement(tileIndex, slot, count, false);
+            const box: Rect = {
+              x: p.x - p.diameter / 2,
+              y: p.y - p.diameter / 2,
+              w: p.diameter,
+              h: p.diameter,
+            };
+
+            // Quân cờ phải nằm gọn trong ô bàn cờ
+            expect(box.x, `tile ${tileIndex} count=${count} inJail=${inJail} slot=${slot} left`).toBeGreaterThanOrEqual(tileRect.x);
+            expect(box.y, `tile ${tileIndex} count=${count} inJail=${inJail} slot=${slot} top`).toBeGreaterThanOrEqual(tileRect.y);
+            expect(box.x + box.w, `tile ${tileIndex} count=${count} inJail=${inJail} slot=${slot} right`).toBeLessThanOrEqual(tileRect.x + tileRect.w);
+            expect(box.y + box.h, `tile ${tileIndex} count=${count} inJail=${inJail} slot=${slot} bottom`).toBeLessThanOrEqual(tileRect.y + tileRect.h);
+
+            // Không đè lên tên ô hoặc giá tiền
+            expect(
+              rectsOverlap(box, zones.labelRect),
+              `tile ${tileIndex} count=${count} inJail=${inJail} slot=${slot} overlaps label`,
+            ).toBe(false);
+            if (zones.priceRect) {
+              expect(
+                rectsOverlap(box, zones.priceRect),
+                `tile ${tileIndex} count=${count} inJail=${inJail} slot=${slot} overlaps price`,
+              ).toBe(false);
+            }
+            if (zones.jailLabelRect) {
+              expect(
+                rectsOverlap(box, zones.jailLabelRect),
+                `tile 10 inJail=${inJail} slot=${slot} overlaps jailLabel`,
+              ).toBe(false);
+            }
+            if (zones.visitLabelRect) {
+              expect(
+                rectsOverlap(box, zones.visitLabelRect),
+                `tile 10 inJail=${inJail} slot=${slot} overlaps visitLabel`,
+              ).toBe(false);
+            }
+
+            // Không đè lên dấu chủ đất
+            expect(
+              rectsOverlap(box, marker),
+              `tile ${tileIndex} count=${count} slot=${slot} overlaps owner marker`,
+            ).toBe(false);
+
+            placedRects.push(box);
+          }
+
+          // Không có 2 quân cờ nào chồng lên nhau
+          for (let i = 0; i < placedRects.length; i += 1) {
+            for (let j = i + 1; j < placedRects.length; j += 1) {
+              expect(
+                rectsOverlap(placedRects[i], placedRects[j]),
+                `tile ${tileIndex} count=${count} inJail=${inJail} tokens ${i}&${j} overlap`,
+              ).toBe(false);
+            }
+          }
+        }
+      }
+    }
   });
 });

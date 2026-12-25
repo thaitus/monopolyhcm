@@ -128,110 +128,105 @@ export function svgToDataUri(svg: string): string {
  */
 export function buildSaigonSkylineSvg(): string {
   return `
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 320" width="600" height="320">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 220" width="680" height="220">
   <defs>
     <linearGradient id="sgSky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#BAE6FD"/>
-      <stop offset="65%" stop-color="#FEF9C3"/>
-      <stop offset="100%" stop-color="#FDE68A"/>
+      <stop offset="0%" stop-color="#E2F1F8" stop-opacity="0.35"/>
+      <stop offset="70%" stop-color="#F0F8F2" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#E6F4EA" stop-opacity="0.65"/>
     </linearGradient>
     <linearGradient id="lmGrad" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="50%" stop-color="#E0F2FE"/>
-      <stop offset="100%" stop-color="#0284C7"/>
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="55%" stop-color="#DBEAFE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
     </linearGradient>
   </defs>
 
-  <!-- Bầu trời -->
-  <rect x="0" y="0" width="600" height="320" rx="22" fill="url(#sgSky)"/>
-  <!-- Mặt trời chiều ấm -->
-  <circle cx="485" cy="86" r="42" fill="#FDE047" opacity="0.85"/>
-  <circle cx="485" cy="86" r="56" fill="#FEF08A" opacity="0.35"/>
+  <!-- Bầu trời dịu nhẹ -->
+  <rect x="0" y="0" width="680" height="220" rx="18" fill="url(#sgSky)"/>
+  <!-- Mặt trời chiều pastel -->
+  <circle cx="548" cy="54" r="28" fill="#FDE68A" opacity="0.55"/>
+  <circle cx="548" cy="54" r="40" fill="#FEF3C7" opacity="0.32"/>
 
-  <!-- Mây hoạt hình -->
-  <g fill="#FFFFFF" opacity="0.9">
-    <ellipse cx="105" cy="70" rx="44" ry="16"/>
-    <circle cx="88" cy="60" r="18"/>
-    <circle cx="118" cy="58" r="20"/>
-    <ellipse cx="290" cy="54" rx="34" ry="13"/>
-    <circle cx="278" cy="46" r="14"/>
-    <circle cx="302" cy="44" r="16"/>
+  <!-- Mây nhẹ -->
+  <g fill="#FFFFFF" opacity="0.72">
+    <ellipse cx="118" cy="46" rx="42" ry="13"/>
+    <circle cx="102" cy="38" r="14"/>
+    <circle cx="130" cy="36" r="16"/>
+    <ellipse cx="332" cy="36" rx="34" ry="11"/>
+    <circle cx="320" cy="29" r="12"/>
+    <circle cx="344" cy="28" r="13"/>
   </g>
 
-  <!-- Tòa nhà nền xa -->
-  <g fill="#93C5FD" opacity="0.65">
-    <rect x="28" y="158" width="44" height="90" rx="4"/>
-    <rect x="80" y="140" width="38" height="108" rx="4"/>
-    <rect x="130" y="168" width="48" height="80" rx="4"/>
-    <rect x="478" y="150" width="46" height="98" rx="4"/>
-    <rect x="530" y="170" width="42" height="78" rx="4"/>
+  <!-- Tòa nhà nền xa mờ -->
+  <g fill="#CBD5E1" opacity="0.52">
+    <rect x="28" y="106" width="44" height="72" rx="4"/>
+    <rect x="82" y="92" width="38" height="86" rx="4"/>
+    <rect x="132" y="118" width="48" height="60" rx="4"/>
+    <rect x="528" y="102" width="44" height="76" rx="4"/>
+    <rect x="582" y="118" width="40" height="60" rx="4"/>
+    <rect x="630" y="130" width="32" height="48" rx="4"/>
   </g>
 
-  <!-- Landmark 81 cách điệu -->
-  <g transform="translate(398, 22)">
-    <rect x="18" y="160" width="24" height="66" fill="url(#lmGrad)" stroke="#0369A1" stroke-width="1.5"/>
-    <rect x="2" y="138" width="18" height="88" fill="url(#lmGrad)" stroke="#0369A1" stroke-width="1.5"/>
-    <rect x="38" y="124" width="20" height="102" fill="url(#lmGrad)" stroke="#0369A1" stroke-width="1.5"/>
-    <rect x="12" y="92" width="28" height="134" fill="url(#lmGrad)" stroke="#0369A1" stroke-width="1.5"/>
-    <rect x="20" y="54" width="18" height="172" fill="url(#lmGrad)" stroke="#0369A1" stroke-width="1.5"/>
-    <rect x="26" y="22" width="8" height="204" fill="url(#lmGrad)" stroke="#0369A1" stroke-width="1.3"/>
-    <line x1="30" y1="0" x2="30" y2="24" stroke="#0369A1" stroke-width="2.2"/>
+  <!-- Landmark 81 cách điệu dịu mắt -->
+  <g transform="translate(442, 18)" opacity="0.78">
+    <rect x="16" y="108" width="22" height="52" fill="url(#lmGrad)" stroke="#64748B" stroke-width="1"/>
+    <rect x="2" y="90" width="16" height="70" fill="url(#lmGrad)" stroke="#64748B" stroke-width="1"/>
+    <rect x="34" y="80" width="18" height="80" fill="url(#lmGrad)" stroke="#64748B" stroke-width="1"/>
+    <rect x="11" y="56" width="25" height="104" fill="url(#lmGrad)" stroke="#64748B" stroke-width="1"/>
+    <rect x="18" y="28" width="16" height="132" fill="url(#lmGrad)" stroke="#64748B" stroke-width="1"/>
+    <rect x="23" y="8" width="7" height="152" fill="url(#lmGrad)" stroke="#64748B" stroke-width="1"/>
+    <line x1="26.5" y1="-6" x2="26.5" y2="10" stroke="#64748B" stroke-width="1.5"/>
   </g>
 
-  <!-- Chợ Bến Thành cách điệu -->
-  <g transform="translate(158, 138)">
-    <!-- Hai cánh chợ -->
-    <rect x="0" y="58" width="198" height="54" rx="3" fill="#FEF08A" stroke="#B45309" stroke-width="2"/>
-    <path d="M-8 58 L206 58 L194 42 L4 42 Z" fill="#D97706" stroke="#92400E" stroke-width="2"/>
-    <!-- Tháp đồng hồ trung tâm -->
-    <rect x="74" y="12" width="50" height="100" rx="3" fill="#FDE047" stroke="#B45309" stroke-width="2.2"/>
-    <path d="M68 16 L99 -8 L130 16 Z" fill="#C2410C" stroke="#7C2D12" stroke-width="2"/>
-    <circle cx="99" cy="40" r="14" fill="#FFFFFF" stroke="#92400E" stroke-width="2"/>
-    <line x1="99" y1="40" x2="99" y2="31" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
-    <line x1="99" y1="40" x2="106" y2="42" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
-    <!-- Cổng vòm -->
-    <path d="M84 112 L84 82 Q99 68 114 82 L114 112 Z" fill="#7C2D12"/>
-    <rect x="18" y="74" width="22" height="24" rx="11" fill="#B45309" opacity="0.65"/>
-    <rect x="158" y="74" width="22" height="24" rx="11" fill="#B45309" opacity="0.65"/>
+  <!-- Chợ Bến Thành pastel -->
+  <g transform="translate(198, 92)" opacity="0.78">
+    <rect x="0" y="42" width="188" height="44" rx="3" fill="#FEF3C7" stroke="#94A3B8" stroke-width="1.4"/>
+    <path d="M-6 42 L194 42 L184 30 L4 30 Z" fill="#E2A878" stroke="#9A7254" stroke-width="1.2"/>
+    <rect x="70" y="8" width="48" height="78" rx="3" fill="#FDE68A" stroke="#94A3B8" stroke-width="1.4"/>
+    <path d="M64 11 L94 -8 L124 11 Z" fill="#D4846A" stroke="#9A5C48" stroke-width="1.2"/>
+    <circle cx="94" cy="30" r="11" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+    <line x1="94" y1="30" x2="94" y2="23" stroke="#475569" stroke-width="1.5" stroke-linecap="round"/>
+    <line x1="94" y1="30" x2="100" y2="32" stroke="#475569" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M81 86 L81 62 Q94 50 107 62 L107 86 Z" fill="#9A7254" opacity="0.75"/>
+    <rect x="18" y="54" width="20" height="20" rx="10" fill="#CBD5E1" opacity="0.65"/>
+    <rect x="150" y="54" width="20" height="20" rx="10" fill="#CBD5E1" opacity="0.65"/>
   </g>
 
-  <!-- Công viên & mặt đường -->
-  <rect x="0" y="246" width="600" height="24" fill="#86EFAC"/>
-  <rect x="0" y="268" width="600" height="52" rx="0" fill="#475569"/>
-  <line x1="18" y1="294" x2="582" y2="294" stroke="#FDE047" stroke-width="4" stroke-dasharray="22 18"/>
+  <!-- Công viên & mặt đường dịu -->
+  <rect x="0" y="176" width="680" height="18" fill="#BBF7D0" opacity="0.75"/>
+  <rect x="0" y="194" width="680" height="26" fill="#CBD5E1" opacity="0.65"/>
+  <line x1="20" y1="207" x2="660" y2="207" stroke="#FFFFFF" stroke-width="2.5" stroke-dasharray="18 16" opacity="0.8"/>
 
-  <!-- Cây xanh -->
-  <g>
-    <rect x="44" y="220" width="8" height="28" fill="#92400E"/>
-    <circle cx="48" cy="212" r="18" fill="#22C55E"/>
-    <circle cx="38" cy="216" r="12" fill="#4ADE80"/>
-    <rect x="116" y="224" width="7" height="24" fill="#92400E"/>
-    <circle cx="120" cy="216" r="15" fill="#16A34A"/>
-    <rect x="520" y="218" width="8" height="30" fill="#92400E"/>
-    <circle cx="524" cy="210" r="19" fill="#22C55E"/>
-    <rect x="562" y="226" width="6" height="22" fill="#92400E"/>
-    <circle cx="565" cy="220" r="13" fill="#4ADE80"/>
+  <!-- Cây xanh pastel -->
+  <g opacity="0.75">
+    <rect x="46" y="156" width="7" height="22" fill="#A1887F"/>
+    <circle cx="49.5" cy="149" r="15" fill="#86EFAC"/>
+    <circle cx="40" cy="153" r="10" fill="#BBF7D0"/>
+    <rect x="128" y="160" width="6" height="18" fill="#A1887F"/>
+    <circle cx="131" cy="153" r="13" fill="#6EE7B7"/>
+    <rect x="556" y="154" width="7" height="24" fill="#A1887F"/>
+    <circle cx="559.5" cy="147" r="16" fill="#86EFAC"/>
+    <rect x="614" y="160" width="6" height="18" fill="#A1887F"/>
+    <circle cx="617" cy="154" r="12" fill="#6EE7B7"/>
   </g>
 
-  <!-- Xe bánh mì dễ thương -->
-  <g transform="translate(66, 224)">
-    <rect x="0" y="18" width="44" height="24" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
-    <rect x="0" y="10" width="48" height="8" rx="3" fill="#EF4444" stroke="#1E293B" stroke-width="1.8"/>
-    <rect x="6" y="22" width="16" height="9" rx="2" fill="#FDE047"/>
-    <text x="24" y="39" font-size="6.5" font-weight="bold" fill="#B91C1C" text-anchor="middle" font-family="sans-serif">BÁNH MÌ</text>
-    <circle cx="11" cy="45" r="5" fill="#0F172A"/>
-    <circle cx="33" cy="45" r="5" fill="#0F172A"/>
+  <!-- Xe bánh mì nhỏ -->
+  <g transform="translate(76, 152)" opacity="0.8">
+    <rect x="0" y="13" width="38" height="19" rx="3" fill="#FFFFFF" stroke="#64748B" stroke-width="1.3"/>
+    <rect x="0" y="7" width="42" height="6" rx="2.5" fill="#FCA5A5" stroke="#64748B" stroke-width="1.1"/>
+    <rect x="5" y="16" width="13" height="7" rx="2" fill="#FEF08A"/>
+    <circle cx="9" cy="34" r="4" fill="#475569"/>
+    <circle cx="29" cy="34" r="4" fill="#475569"/>
   </g>
 
-  <!-- Xe máy hoạt hình -->
-  <g transform="translate(466, 260)">
-    <circle cx="10" cy="26" r="7" fill="#0F172A"/>
-    <circle cx="42" cy="26" r="7" fill="#0F172A"/>
-    <circle cx="10" cy="26" r="3" fill="#CBD5E1"/>
-    <circle cx="42" cy="26" r="3" fill="#CBD5E1"/>
-    <path d="M8 24 L20 14 L38 14 L44 24 Z" fill="#0EA5E9" stroke="#1E293B" stroke-width="1.8"/>
-    <path d="M32 14 L36 6 L42 6" fill="none" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-    <circle cx="24" cy="6" r="6" fill="#FDE047" stroke="#1E293B" stroke-width="1.6"/>
+  <!-- Xe máy nhỏ -->
+  <g transform="translate(502, 182)" opacity="0.8">
+    <circle cx="8" cy="18" r="5" fill="#475569"/>
+    <circle cx="32" cy="18" r="5" fill="#475569"/>
+    <path d="M6 17 L16 9 L30 9 L35 17 Z" fill="#7DD3FC" stroke="#475569" stroke-width="1.2"/>
+    <path d="M25 9 L28 3 L33 3" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round"/>
+    <circle cx="19" cy="3" r="4.5" fill="#FDE68A" stroke="#475569" stroke-width="1.1"/>
   </g>
 </svg>`.trim();
 }

@@ -8,15 +8,24 @@ import {
   type TileConfig,
 } from '../data';
 import { getDecisionPlayerId, type GameState } from '../core';
-import { buildCharacterSvg, buildSaigonSkylineSvg, svgToDataUri } from '../assets/svgs';
+import { getCharacterTokenSrc } from '../assets/portraits';
+import { buildSaigonSkylineSvg, svgToDataUri } from '../assets/svgs';
 import {
+  BASE_TOKEN_DIAMETER,
+  BOARD_FRAME_THICKNESS,
   BOARD_INNER_RECT,
   BOARD_RECT,
+  CARD_SLOT_RECT,
+  DICE_TRAY_RECT,
   STAGE_HEIGHT,
   STAGE_WIDTH,
   TILE_RECTS,
+  getJailTokenPlacement,
+  getJailZoneRects,
   getMovePath,
-  getTokenSlotOffset,
+  getOwnerMarkerRect,
+  getTileZones,
+  getTokenPlacement,
   type TileRect,
 } from './layout';
 
@@ -27,6 +36,7 @@ export interface PlayerVisual {
 
 export interface BoardSceneCallbacks {
   onTileClick: (tileIndex: number) => void;
+  onDiceClick: () => void;
   onReady: () => void;
 }
 
@@ -46,7 +56,9 @@ interface RainDrop {
 
 const TOKEN_TEXTURE_PREFIX = 'token_char_';
 const SKYLINE_TEXTURE_KEY = 'saigon_skyline_svg';
-const FONT_FAMILY = '"Segoe UI", "Be Vietnam Pro", system-ui, -apple-system, sans-serif';
+const FONT_TITLE = '"Baloo 2", "Be Vietnam Pro", system-ui, sans-serif';
+const FONT_BODY = '"Be Vietnam Pro", system-ui, -apple-system, sans-serif';
+const TEXT_RESOLUTION = 2;
 
 const DICE_PIP_LAYOUT: Record<number, ReadonlyArray<[number, number]>> = {
   1: [[0, 0]],
@@ -82,26 +94,47 @@ const DICE_PIP_LAYOUT: Record<number, ReadonlyArray<[number, number]>> = {
   ],
 };
 
+/**
+ * Tên ngắn gọn hiển thị ngang tối đa 2 dòng trên mọi ô bàn cờ (cỡ chữ tối thiểu 14px ở 1920×1080).
+ */
 function shortTileLabel(tile: TileConfig): string {
   switch (tile.index) {
+    case 4:
+      return 'Phí\ngửi xe';
     case 5:
-      return 'Bến xe\nMiền Đông';
-    case 10:
-      return 'Thăm Trạm\nkẹt xe';
+      return 'BX Miền\nĐông';
+    case 9:
+      return 'Bình\nTân';
     case 15:
-      return 'Bến xe\nMiền Tây';
+      return 'BX Miền\nTây';
     case 20:
       return 'Công viên\nTao Đàn';
+    case 21:
+      return 'Bình\nThạnh';
+    case 23:
+      return 'Phú\nNhuận';
+    case 25:
+      return 'Ga\nSài Gòn';
+    case 26:
+      return 'Thảo\nĐiền';
+    case 27:
+      return 'Thủ\nThiêm';
+    case 28:
+      return 'Cấp\nnước';
+    case 29:
+      return 'Phú Mỹ\nHưng';
     case 30:
-      return 'Đi vào\nTrạm kẹt xe';
+      return 'Vào Trạm\nkẹt xe';
+    case 31:
+      return 'Hồ Con Rùa';
     case 34:
       return 'Chợ\nBến Thành';
     case 35:
       return 'Sân bay\nTSN';
     case 38:
       return 'Thuế\nnhà giàu';
-    case 4:
-      return 'Phí\ngửi xe';
+    case 39:
+      return 'Nguyễn Huệ';
     default:
       return tile.name;
   }
@@ -138,7 +171,7 @@ function getTileBgColor(tile: TileConfig): number {
       hex = BOARD_PALETTE.utilityBg;
       break;
     default:
-      hex = tile.index % 2 === 0 ? BOARD_PALETTE.tileBg : BOARD_PALETTE.tileAltBg;
+      hex = BOARD_PALETTE.tileBg;
   }
   return Phaser.Display.Color.HexStringToColor(hex).color;
 }
@@ -193,9 +226,15 @@ export class BoardScene extends Phaser.Scene {
   private tokenContainers = new Map<number, Phaser.GameObjects.Container>();
   private tokenGlows = new Map<number, Phaser.GameObjects.Arc>();
   private activePlayerPulse = 0;
+
+  private diceTrayGraphics!: Phaser.GameObjects.Graphics;
   private diceViews: [DiceView, DiceView] | null = null;
   private diceBadgeText!: Phaser.GameObjects.Text;
   private diceCenterY = 0;
+  private canRoll = false;
+  private diceHovered = false;
+  private lastDiceIdle = true;
+
   private lastState: GameState | null = null;
   private playerVisuals: PlayerVisual[] = DEFAULT_CHARACTERS.map((character, idx) => ({
     playerId: idx,
@@ -244,13 +283,17 @@ export class BoardScene extends Phaser.Scene {
       const decisionPlayerId = getDecisionPlayerId(this.lastState);
       this.tokenGlows.forEach((glow, playerId) => {
         if (playerId === decisionPlayerId && this.lastState?.phase !== 'game_over') {
-          const s = 1 + Math.sin(this.activePlayerPulse) * 0.14;
+          const s = 1 + Math.sin(this.activePlayerPulse) * 0.11;
           glow.setScale(s);
-          glow.setAlpha(0.75 + Math.sin(this.activePlayerPulse) * 0.25);
+          glow.setAlpha(0.7 + Math.sin(this.activePlayerPulse) * 0.3);
         } else {
           glow.setAlpha(0);
         }
       });
+    }
+
+    if (this.canRoll && this.diceTrayGraphics) {
+      this.drawDiceTray();
     }
   }
 
@@ -269,14 +312,25 @@ export class BoardScene extends Phaser.Scene {
     this.redrawHighlights();
   }
 
+  setCanRoll(canRoll: boolean): void {
+    if (this.canRoll === canRoll) return;
+    this.canRoll = canRoll;
+    this.drawDiceTray();
+    if (this.lastDiceIdle && this.diceBadgeText) {
+      this.updateDiceIdleText();
+    }
+  }
+
   syncStateImmediate(state: GameState): void {
     this.lastState = state;
     this.redrawPropertyOverlays(state);
     this.redrawHighlights();
 
     if (state.lastDice) {
+      this.lastDiceIdle = false;
       this.renderDiceValues(state.lastDice[0], state.lastDice[1], state.lastDice[0] === state.lastDice[1]);
     } else {
+      this.lastDiceIdle = true;
       this.renderDiceValues(1, 1, false, true);
     }
 
@@ -293,6 +347,7 @@ export class BoardScene extends Phaser.Scene {
     this.lastState = nextState;
 
     if (nextState.lastDice) {
+      this.lastDiceIdle = false;
       await this.playDiceRollAnimation(nextState.lastDice);
     }
 
@@ -314,65 +369,53 @@ export class BoardScene extends Phaser.Scene {
 
   private drawBackdrop(): void {
     const bg = this.add.graphics();
-    // Gradient nền trời Sài Gòn tươi sáng (xanh ngọc trên -> vàng nắng dịu dưới)
-    bg.fillGradientStyle(0x7dd3fc, 0x7dd3fc, 0xfef3c7, 0xfde68a, 1);
+    bg.fillStyle(Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.skyTop).color, 1);
     bg.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
-    // Dải đồi/nhà phố mờ ở xa hai bên cánh
-    bg.fillStyle(0x93c5fd, 0.35);
+    bg.fillStyle(0xb6daf0, 0.38);
     const leftBuildings = [
-      [0, 620, 90, 460],
-      [84, 540, 74, 540],
-      [162, 660, 110, 420],
-      [276, 590, 82, 490],
-      [362, 640, 96, 440],
-      [458, 560, 88, 520],
+      [0, 650, 88, 430],
+      [82, 570, 74, 510],
+      [158, 690, 108, 390],
+      [270, 610, 80, 470],
+      [352, 660, 92, 420],
     ];
     for (const [x, y, w, h] of leftBuildings) {
       bg.fillRoundedRect(x, y, w, h, 8);
     }
 
     const rightBuildings = [
-      [1385, 570, 86, 510],
-      [1474, 650, 94, 430],
-      [1572, 520, 76, 560],
-      [1652, 610, 102, 470],
-      [1758, 550, 84, 530],
-      [1840, 635, 92, 445],
+      [1480, 610, 86, 470],
+      [1570, 675, 92, 405],
+      [1666, 560, 76, 520],
+      [1746, 635, 98, 445],
+      [1848, 595, 72, 485],
     ];
     for (const [x, y, w, h] of rightBuildings) {
       bg.fillRoundedRect(x, y, w, h, 8);
     }
-
-    // Dải mặt đất dịu nhẹ phía dưới
-    bg.fillStyle(0x86efac, 0.45);
-    bg.fillRect(0, 845, STAGE_WIDTH, 235);
-    bg.fillStyle(0x334155, 0.14);
-    bg.fillRect(0, 875, STAGE_WIDTH, 205);
   }
 
   private initAmbientEffects(): void {
-    // Mây hoạt hình trôi nhẹ
     const cloudDefs = [
-      { x: 180, y: 120, w: 140, h: 48 },
-      { x: 410, y: 210, w: 100, h: 36 },
-      { x: 1580, y: 130, w: 150, h: 52 },
-      { x: 1790, y: 245, w: 110, h: 38 },
+      { x: 180, y: 120, w: 140, h: 42 },
+      { x: 400, y: 210, w: 96, h: 32 },
+      { x: 1620, y: 130, w: 150, h: 46 },
+      { x: 1800, y: 250, w: 108, h: 34 },
     ];
     for (const def of cloudDefs) {
-      const cloud = this.add.ellipse(def.x, def.y, def.w, def.h, 0xffffff, 0.45);
+      const cloud = this.add.ellipse(def.x, def.y, def.w, def.h, 0xffffff, 0.55);
       cloud.setDepth(0);
       this.clouds.push(cloud);
     }
 
-    // Vài vệt mưa chiều rất mảnh ở nền ngoài tạo không khí TP.HCM
-    for (let i = 0; i < 42; i += 1) {
+    for (let i = 0; i < 28; i += 1) {
       this.rainDrops.push({
         x: Math.random() * STAGE_WIDTH,
         y: Math.random() * STAGE_HEIGHT,
-        len: 16 + Math.random() * 14,
-        speed: 380 + Math.random() * 200,
-        alpha: 0.14 + Math.random() * 0.14,
+        len: 14 + Math.random() * 12,
+        speed: 320 + Math.random() * 160,
+        alpha: 0.14 + Math.random() * 0.12,
       });
     }
   }
@@ -380,7 +423,7 @@ export class BoardScene extends Phaser.Scene {
   private updateAmbientEffects(dt: number): void {
     for (let i = 0; i < this.clouds.length; i += 1) {
       const cloud = this.clouds[i];
-      cloud.x += (10 + i * 2) * dt;
+      cloud.x += (8 + i * 1.8) * dt;
       if (cloud.x > STAGE_WIDTH + 100) {
         cloud.x = -100;
       }
@@ -388,24 +431,23 @@ export class BoardScene extends Phaser.Scene {
 
     this.rainGraphics.clear();
     for (const drop of this.rainDrops) {
-      drop.x -= drop.speed * 0.18 * dt;
+      drop.x -= drop.speed * 0.16 * dt;
       drop.y += drop.speed * dt;
       if (drop.y > STAGE_HEIGHT + 20) {
         drop.y = -20;
         drop.x = Math.random() * (STAGE_WIDTH + 220);
       }
-      // Tránh vẽ mưa đè lên bên trong bàn cờ cho đỡ rối mắt
       const inBoard =
-        drop.x >= BOARD_RECT.x - 10 &&
-        drop.x <= BOARD_RECT.x + BOARD_RECT.w + 10 &&
-        drop.y >= BOARD_RECT.y - 10 &&
-        drop.y <= BOARD_RECT.y + BOARD_RECT.h + 10;
+        drop.x >= BOARD_RECT.x - 16 &&
+        drop.x <= BOARD_RECT.x + BOARD_RECT.w + 16 &&
+        drop.y >= BOARD_RECT.y - 16 &&
+        drop.y <= BOARD_RECT.y + BOARD_RECT.h + 16;
       if (inBoard) continue;
 
-      this.rainGraphics.lineStyle(1.4, 0xffffff, drop.alpha);
+      this.rainGraphics.lineStyle(1.3, 0xffffff, drop.alpha);
       this.rainGraphics.beginPath();
       this.rainGraphics.moveTo(drop.x, drop.y);
-      this.rainGraphics.lineTo(drop.x - drop.len * 0.18, drop.y + drop.len);
+      this.rainGraphics.lineTo(drop.x - drop.len * 0.16, drop.y + drop.len);
       this.rainGraphics.strokePath();
     }
   }
@@ -414,32 +456,37 @@ export class BoardScene extends Phaser.Scene {
     const g = this.add.graphics();
     g.setDepth(2);
 
+    const frameColor = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.boardFrame).color;
+    const innerBgColor = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.boardInnerBg).color;
+    const borderColor = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.tileBorder).color;
+    const ft = BOARD_FRAME_THICKNESS;
+
     // Bóng đổ bàn cờ
-    g.fillStyle(0x0f172a, 0.22);
+    g.fillStyle(0x2b2d42, 0.14);
     g.fillRoundedRect(
-      BOARD_RECT.x - 6,
-      BOARD_RECT.y - 2,
-      BOARD_RECT.w + 20,
-      BOARD_RECT.h + 20,
+      BOARD_RECT.x - ft + 4,
+      BOARD_RECT.y - ft + 6,
+      BOARD_RECT.w + ft * 2,
+      BOARD_RECT.h + ft * 2,
       20,
     );
 
-    // Khung viền đậm quanh bàn cờ
-    g.fillStyle(Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.boardFrame).color, 1);
+    // Khung viền đậm #2B2D42 (dày 12px để gắn kẹp đánh dấu chủ đất ở mép ngoài)
+    g.fillStyle(frameColor, 1);
     g.fillRoundedRect(
-      BOARD_RECT.x - 10,
-      BOARD_RECT.y - 10,
-      BOARD_RECT.w + 20,
-      BOARD_RECT.h + 20,
+      BOARD_RECT.x - ft,
+      BOARD_RECT.y - ft,
+      BOARD_RECT.w + ft * 2,
+      BOARD_RECT.h + ft * 2,
       18,
     );
 
-    // Nền bàn cờ
-    g.fillStyle(Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.boardBg).color, 1);
-    g.fillRoundedRect(BOARD_RECT.x, BOARD_RECT.y, BOARD_RECT.w, BOARD_RECT.h, 10);
+    // Nền bàn cờ #FFFFFF
+    g.fillStyle(0xffffff, 1);
+    g.fillRoundedRect(BOARD_RECT.x, BOARD_RECT.y, BOARD_RECT.w, BOARD_RECT.h, 8);
 
-    // Nền trung tâm bàn cờ
-    g.fillStyle(Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.boardInnerBg).color, 1);
+    // Lòng bàn cờ #F4FAF5
+    g.fillStyle(innerBgColor, 1);
     g.fillRect(BOARD_INNER_RECT.x, BOARD_INNER_RECT.y, BOARD_INNER_RECT.w, BOARD_INNER_RECT.h);
 
     // Vẽ từng ô trong 40 ô
@@ -448,60 +495,170 @@ export class BoardScene extends Phaser.Scene {
       g.fillStyle(getTileBgColor(tile), 1);
       g.fillRect(rect.x, rect.y, rect.w, rect.h);
 
-      // Dải màu nhóm đất (N1-N8)
+      if (tile.index === 10) {
+        this.drawJailSubZones(g);
+      }
+
       if (tile.kind === 'property' && rect.bandRect) {
         const groupColor = Phaser.Display.Color.HexStringToColor(
           PROPERTY_GROUPS[tile.group].color,
         ).color;
         g.fillStyle(groupColor, 1);
         g.fillRect(rect.bandRect.x, rect.bandRect.y, rect.bandRect.w, rect.bandRect.h);
-        g.lineStyle(1.5, 0x1e293b, 0.35);
+        g.lineStyle(1.5, frameColor, 0.25);
         g.strokeRect(rect.bandRect.x, rect.bandRect.y, rect.bandRect.w, rect.bandRect.h);
       }
 
-      // Viền ô
-      g.lineStyle(1.5, 0x94a3b8, 0.9);
+      g.lineStyle(1.5, borderColor, 1);
       g.strokeRect(rect.x, rect.y, rect.w, rect.h);
 
       this.drawTileLabels(tile, rect);
     }
 
-    // Viền trong ngăn trung tâm bàn cờ
-    g.lineStyle(3, 0x1e293b, 0.85);
+    // Viền trong ngăn trung tâm bàn cờ #2B2D42
+    g.lineStyle(3, frameColor, 0.9);
     g.strokeRect(BOARD_INNER_RECT.x, BOARD_INNER_RECT.y, BOARD_INNER_RECT.w, BOARD_INNER_RECT.h);
 
-    // Tiêu đề trung tâm bàn cờ
+    // Tiêu đề trung tâm bàn cờ — tăng khoảng đệm trên/dưới để dấu tiếng Việt ("Ù", "Ố", "Ờ", "Ỉ", "Ồ") không bị dính hay cắt
     const cx = BOARD_INNER_RECT.x + BOARD_INNER_RECT.w / 2;
     const titleBanner = this.add.graphics();
     titleBanner.setDepth(3);
-    titleBanner.fillStyle(0xdc2626, 1);
-    titleBanner.fillRoundedRect(cx - 210, BOARD_INNER_RECT.y + 22, 420, 62, 16);
-    titleBanner.lineStyle(4, 0xfef08a, 1);
-    titleBanner.strokeRoundedRect(cx - 210, BOARD_INNER_RECT.y + 22, 420, 62, 16);
+    titleBanner.fillStyle(0xffffff, 0.96);
+    titleBanner.fillRoundedRect(cx - 224, BOARD_INNER_RECT.y + 18, 448, 86, 18);
+    titleBanner.lineStyle(3, frameColor, 1);
+    titleBanner.strokeRoundedRect(cx - 224, BOARD_INNER_RECT.y + 18, 448, 86, 18);
+
+    titleBanner.fillStyle(0x0284c7, 0.11);
+    titleBanner.fillRoundedRect(cx - 210, BOARD_INNER_RECT.y + 72, 420, 24, 8);
 
     this.add
-      .text(cx, BOARD_INNER_RECT.y + 47, 'TRÙM PHỐ SÀI GÒN', {
-        fontFamily: FONT_FAMILY,
-        fontSize: '30px',
+      .text(cx, BOARD_INNER_RECT.y + 49, 'TRÙM PHỐ SÀI GÒN', {
+        fontFamily: FONT_TITLE,
+        fontSize: '34px',
         fontStyle: 'bold',
-        color: '#FEF9C3',
+        color: '#2B2D42',
+        padding: { left: 8, right: 8, top: 10, bottom: 6 },
       })
       .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
       .setDepth(4);
 
     this.add
-      .text(cx, BOARD_INNER_RECT.y + 72, 'CỜ TỈ PHÚ TP. HỒ CHÍ MINH', {
-        fontFamily: FONT_FAMILY,
-        fontSize: '12px',
+      .text(cx, BOARD_INNER_RECT.y + 84, 'CỜ TỈ PHÚ TP. HỒ CHÍ MINH', {
+        fontFamily: FONT_BODY,
+        fontSize: '14px',
         fontStyle: 'bold',
-        color: '#FDE68A',
+        color: '#0284C7',
+        padding: { left: 6, right: 6, top: 4, bottom: 4 },
       })
       .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
       .setDepth(4);
 
-    // Hai ô bài úp Cơ hội / Khí vận cách điệu ở hai góc dưới bên trong bàn cờ
-    this.drawDeckStack(cx - 196, BOARD_INNER_RECT.y + 528, 'CƠ HỘI', 0xf59e0b, 0xfffbeb);
-    this.drawDeckStack(cx + 196, BOARD_INNER_RECT.y + 528, 'KHÍ VẬN', 0x7c3aed, 0xf5f3ff);
+    // Hai chồng bài úp Cơ hội / Khí vận hai bên vùng thẻ vừa rút
+    const cardCenterY = CARD_SLOT_RECT.y + CARD_SLOT_RECT.h / 2;
+    this.drawDeckStack(CARD_SLOT_RECT.x - 86, cardCenterY, 'CƠ HỘI', 0xd97706, 0xfffbeb);
+    this.drawDeckStack(
+      CARD_SLOT_RECT.x + CARD_SLOT_RECT.w + 86,
+      cardCenterY,
+      'KHÍ VẬN',
+      0x7c3aed,
+      0xf5f3ff,
+    );
+
+    // Khung nét dịu đánh dấu vùng chờ "Thẻ vừa rút" ở giữa bàn
+    const slotG = this.add.graphics();
+    slotG.setDepth(3);
+    slotG.fillStyle(0xffffff, 0.65);
+    slotG.fillRoundedRect(CARD_SLOT_RECT.x, CARD_SLOT_RECT.y, CARD_SLOT_RECT.w, CARD_SLOT_RECT.h, 16);
+    slotG.lineStyle(2, 0xcbd5e1, 1);
+    slotG.strokeRoundedRect(CARD_SLOT_RECT.x, CARD_SLOT_RECT.y, CARD_SLOT_RECT.w, CARD_SLOT_RECT.h, 16);
+
+    this.add
+      .text(
+        CARD_SLOT_RECT.x + CARD_SLOT_RECT.w / 2,
+        cardCenterY,
+        'Thẻ vừa rút sẽ hiện tại đây',
+        {
+          fontFamily: FONT_BODY,
+          fontSize: '14px',
+          fontStyle: 'bold',
+          color: '#64748B',
+          padding: { left: 4, right: 4, top: 4, bottom: 4 },
+        },
+      )
+      .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
+      .setDepth(3);
+  }
+
+  private drawJailSubZones(g: Phaser.GameObjects.Graphics): void {
+    const { jailedRect, visitingLeftStrip, visitingBottomStrip } = getJailZoneRects();
+    const visitBg = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.jailVisitBg).color;
+    const cellBg = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.jailCellBg).color;
+
+    g.fillStyle(visitBg, 1);
+    g.fillRect(visitingLeftStrip.x, visitingLeftStrip.y, visitingLeftStrip.w, visitingLeftStrip.h);
+    g.fillRect(
+      visitingBottomStrip.x,
+      visitingBottomStrip.y,
+      visitingBottomStrip.w,
+      visitingBottomStrip.h,
+    );
+
+    g.fillStyle(cellBg, 1);
+    g.fillRect(jailedRect.x, jailedRect.y, jailedRect.w, jailedRect.h);
+
+    g.lineStyle(2, 0xdc2626, 0.25);
+    for (let i = 1; i <= 4; i += 1) {
+      const bx = jailedRect.x + i * (jailedRect.w / 5);
+      g.beginPath();
+      g.moveTo(bx, jailedRect.y + 4);
+      g.lineTo(bx, jailedRect.y + jailedRect.h - 4);
+      g.strokePath();
+    }
+
+    g.lineStyle(2.5, 0x2b2d42, 0.85);
+    g.strokeRect(jailedRect.x, jailedRect.y, jailedRect.w, jailedRect.h);
+
+    this.add
+      .text(jailedRect.x + jailedRect.w / 2, jailedRect.y + 15, 'KẸT XE', {
+        fontFamily: FONT_TITLE,
+        fontSize: '14px',
+        fontStyle: 'bold',
+        color: '#DC2626',
+        padding: { left: 4, right: 4, top: 4, bottom: 3 },
+      })
+      .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
+      .setDepth(3);
+
+    this.add
+      .text(
+        visitingBottomStrip.x + 84,
+        visitingBottomStrip.y + 25,
+        'ĐI NGANG',
+        {
+          fontFamily: FONT_BODY,
+          fontSize: '13.5px',
+          fontStyle: 'bold',
+          color: '#475569',
+          padding: { left: 3, right: 3, top: 3, bottom: 3 },
+        },
+      )
+      .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
+      .setDepth(3);
+
+    this.add
+      .text(visitingLeftStrip.x + visitingLeftStrip.w / 2, visitingLeftStrip.y + 18, '🚦', {
+        fontFamily: FONT_BODY,
+        fontSize: '18px',
+        padding: { top: 2, bottom: 2 },
+      })
+      .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
+      .setDepth(3);
   }
 
   private drawDeckStack(
@@ -511,227 +668,317 @@ export class BoardScene extends Phaser.Scene {
     borderColor: number,
     fillColor: number,
   ): void {
+    const w = 132;
+    const h = 152;
     const g = this.add.graphics();
     g.setDepth(3);
-    g.fillStyle(0x0f172a, 0.14);
-    g.fillRoundedRect(cx - 66, cy - 38, 138, 82, 12);
+    g.fillStyle(0x2b2d42, 0.12);
+    g.fillRoundedRect(cx - w / 2 + 4, cy - h / 2 + 5, w, h, 14);
     g.fillStyle(fillColor, 1);
-    g.fillRoundedRect(cx - 70, cy - 42, 140, 82, 12);
-    g.lineStyle(3, borderColor, 1);
-    g.strokeRoundedRect(cx - 70, cy - 42, 140, 82, 12);
+    g.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 14);
+    g.lineStyle(3, borderColor, 0.9);
+    g.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 14);
+
+    g.lineStyle(1.5, borderColor, 0.35);
+    g.strokeRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, h - 16, 10);
 
     this.add
-      .text(cx, cy - 10, label === 'CƠ HỘI' ? '❓' : '🎴', {
-        fontFamily: FONT_FAMILY,
-        fontSize: '26px',
+      .text(cx, cy - 16, label === 'CƠ HỘI' ? '❓' : '🎴', {
+        fontFamily: FONT_BODY,
+        fontSize: '34px',
+        padding: { top: 4, bottom: 4 },
       })
       .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
       .setDepth(4);
 
     this.add
-      .text(cx, cy + 20, label, {
-        fontFamily: FONT_FAMILY,
-        fontSize: '16px',
+      .text(cx, cy + 28, label, {
+        fontFamily: FONT_TITLE,
+        fontSize: '18px',
         fontStyle: 'bold',
         color: label === 'CƠ HỘI' ? '#B45309' : '#6D28D9',
+        padding: { left: 4, right: 4, top: 6, bottom: 4 },
       })
       .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
       .setDepth(4);
   }
 
   private drawTileLabels(tile: TileConfig, rect: TileRect): void {
+    if (tile.index === 10) {
+      return;
+    }
+
+    const zones = getTileZones(tile.index);
     const label = shortTileLabel(tile);
     const price = getTilePriceLabel(tile);
     const emoji = getTileIconEmoji(tile);
 
-    // Chữ nhỏ + ngang rõ nét trên mọi cạnh để dễ đọc trên PC
+    // Chữ luôn nằm ngang, tối đa 2 dòng, cỡ tối thiểu 14px ở 1920×1080,
+    // nằm gọn trong labelRect / priceRect để 4 quân cờ không bao giờ che.
     if (rect.isCorner) {
       if (tile.index === 0) {
         const banner = this.add.graphics();
         banner.setDepth(4);
-        banner.fillStyle(0x15803d, 1);
-        banner.fillRoundedRect(rect.x + 4, rect.y + 4, rect.w - 8, 23, 6);
-        banner.lineStyle(1.5, 0xfef08a, 0.95);
-        banner.strokeRoundedRect(rect.x + 4, rect.y + 4, rect.w - 8, 23, 6);
+        banner.fillStyle(0x16a34a, 1);
+        banner.fillRoundedRect(
+          zones.labelRect.x,
+          zones.labelRect.y,
+          zones.labelRect.w,
+          zones.labelRect.h,
+          6,
+        );
+        banner.lineStyle(1.5, 0x2b2d42, 0.85);
+        banner.strokeRoundedRect(
+          zones.labelRect.x,
+          zones.labelRect.y,
+          zones.labelRect.w,
+          zones.labelRect.h,
+          6,
+        );
 
         this.add
-          .text(rect.centerX, rect.y + 15.5, 'XUẤT PHÁT', {
-            fontFamily: FONT_FAMILY,
-            fontSize: '13px',
-            fontStyle: 'bold',
-            color: '#FEF9C3',
-          })
+          .text(
+            zones.labelRect.x + zones.labelRect.w / 2,
+            zones.labelRect.y + zones.labelRect.h / 2 + 1,
+            'XUẤT PHÁT',
+            {
+              fontFamily: FONT_TITLE,
+              fontSize: '15px',
+              fontStyle: 'bold',
+              color: '#FFFFFF',
+              padding: { left: 4, right: 4, top: 4, bottom: 4 },
+            },
+          )
           .setOrigin(0.5)
+          .setResolution(TEXT_RESOLUTION)
           .setDepth(5);
 
-        if (price) {
+        if (price && zones.priceRect) {
           this.add
-            .text(rect.centerX, rect.y + rect.h - 10, price, {
-              fontFamily: FONT_FAMILY,
-              fontSize: '11.5px',
-              fontStyle: 'bold',
-              color: '#15803D',
-            })
+            .text(
+              zones.priceRect.x + zones.priceRect.w / 2,
+              zones.priceRect.y + zones.priceRect.h / 2,
+              price,
+              {
+                fontFamily: FONT_BODY,
+                fontSize: '14px',
+                fontStyle: 'bold',
+                color: '#16A34A',
+                padding: { left: 2, right: 2, top: 2, bottom: 2 },
+              },
+            )
             .setOrigin(0.5)
+            .setResolution(TEXT_RESOLUTION)
             .setDepth(4);
         }
         return;
       }
 
+      // Góc #20 (Công viên Tao Đàn) và #30 (Vào Trạm kẹt xe)
       if (emoji) {
         this.add
-          .text(rect.centerX, rect.y + 30, emoji, {
-            fontFamily: FONT_FAMILY,
-            fontSize: '30px',
+          .text(rect.centerX, zones.labelRect.y + 13, emoji, {
+            fontFamily: FONT_BODY,
+            fontSize: '21px',
+            padding: { top: 2, bottom: 2 },
           })
           .setOrigin(0.5)
+          .setResolution(TEXT_RESOLUTION)
           .setDepth(3);
       }
       this.add
-        .text(rect.centerX, rect.y + 68, label, {
-          fontFamily: FONT_FAMILY,
-          fontSize: '13.5px',
+        .text(rect.centerX, zones.labelRect.y + 44, label, {
+          fontFamily: FONT_BODY,
+          fontSize: '14px',
           fontStyle: 'bold',
-          color: '#0F172A',
+          color: '#1E293B',
           align: 'center',
           lineSpacing: 1,
-          wordWrap: { width: rect.w - 10 },
+          padding: { left: 2, right: 2, top: 4, bottom: 4 },
+          wordWrap: { width: zones.labelRect.w - 4 },
         })
         .setOrigin(0.5)
+        .setResolution(TEXT_RESOLUTION)
         .setDepth(3);
-      if (price) {
-        this.add
-          .text(rect.centerX, rect.y + rect.h - 15, price, {
-            fontFamily: FONT_FAMILY,
-            fontSize: '12px',
-            fontStyle: 'bold',
-            color: '#15803D',
-          })
-          .setOrigin(0.5)
-          .setDepth(3);
-      }
       return;
     }
 
     if (rect.side === 'bottom' || rect.side === 'top') {
-      const topPad = rect.side === 'bottom' ? 23 : 4;
-      const centerTextY = topPad + (tile.kind === 'property' ? 28 : 44);
-      const textWidth = rect.w - 6;
+      const lr = zones.labelRect;
+      const isProperty = tile.kind === 'property';
 
-      if (emoji && tile.kind !== 'property') {
+      if (emoji && !isProperty) {
         this.add
-          .text(rect.centerX, rect.y + topPad + 16, emoji, {
-            fontFamily: FONT_FAMILY,
-            fontSize: '21px',
+          .text(rect.centerX, lr.y + 10, emoji, {
+            fontFamily: FONT_BODY,
+            fontSize: '15px',
+            padding: { top: 2, bottom: 2 },
           })
           .setOrigin(0.5)
+          .setResolution(TEXT_RESOLUTION)
           .setDepth(3);
       }
 
+      const nameY = isProperty ? lr.y + lr.h / 2 : lr.y + 39;
+
       this.add
-        .text(rect.centerX, rect.y + centerTextY, label, {
-          fontFamily: FONT_FAMILY,
-          fontSize: label.length > 10 ? '10.5px' : '11.5px',
+        .text(rect.centerX, nameY, label, {
+          fontFamily: FONT_BODY,
+          fontSize: '14px',
           fontStyle: 'bold',
-          color: '#0F172A',
+          color: '#1E293B',
           align: 'center',
-          lineSpacing: 0,
-          wordWrap: { width: textWidth, useAdvancedWrap: true },
+          lineSpacing: 1,
+          padding: { left: 2, right: 2, top: 4, bottom: 4 },
+          wordWrap: { width: lr.w, useAdvancedWrap: true },
         })
         .setOrigin(0.5)
+        .setResolution(TEXT_RESOLUTION)
         .setDepth(3);
 
-      if (price) {
-        const priceY =
-          rect.side === 'bottom'
-            ? rect.y + rect.h - 14
-            : rect.y + rect.h - 32;
+      if (price && zones.priceRect) {
         this.add
-          .text(rect.centerX, priceY, price, {
-            fontFamily: FONT_FAMILY,
-            fontSize: '11px',
+          .text(rect.centerX, zones.priceRect.y + zones.priceRect.h / 2, price, {
+            fontFamily: FONT_BODY,
+            fontSize: '14px',
             fontStyle: 'bold',
-            color: tile.kind === 'tax' ? '#BE123C' : '#334155',
+            color: tile.kind === 'tax' ? '#DC2626' : '#64748B',
+            padding: { left: 2, right: 2, top: 2, bottom: 2 },
           })
           .setOrigin(0.5)
+          .setResolution(TEXT_RESOLUTION)
           .setDepth(3);
       }
       return;
     }
 
-    // Cạnh trái / phải: ngang 117px, cao 70px -> chữ ngang cực kỳ dễ đọc!
-    const innerPadLeft = rect.side === 'right' ? 22 : 6;
-    const contentW = rect.w - 28;
-    const contentCenterX = rect.x + innerPadLeft + contentW / 2;
+    // Cạnh trái / phải: dải trên = (biểu tượng nhỏ + tên), dải giữa = 1–4 quân cờ, dải dưới = giá
+    const lr = zones.labelRect;
+    const isProperty = tile.kind === 'property';
+    let textCenterX = lr.x + lr.w / 2;
+    let textWrapW = lr.w;
 
-    if (emoji && tile.kind !== 'property') {
+    if (emoji && !isProperty) {
       this.add
-        .text(contentCenterX, rect.y + 13, emoji, {
-          fontFamily: FONT_FAMILY,
-          fontSize: '15px',
+        .text(lr.x + 11, lr.y + lr.h / 2, emoji, {
+          fontFamily: FONT_BODY,
+          fontSize: '14px',
+          padding: { top: 2, bottom: 2 },
         })
         .setOrigin(0.5)
+        .setResolution(TEXT_RESOLUTION)
         .setDepth(3);
+      textCenterX = lr.x + 21 + (lr.w - 21) / 2;
+      textWrapW = lr.w - 21;
     }
 
-    const nameY =
-      tile.kind === 'property'
-        ? rect.y + (price ? 26 : rect.h / 2)
-        : rect.y + (price ? 36 : 42);
-
+    const hasTwoLines = label.includes('\n');
     this.add
-      .text(contentCenterX, nameY, label, {
-        fontFamily: FONT_FAMILY,
-        fontSize: label.length > 10 ? '9.8px' : '11px',
+      .text(textCenterX, lr.y + lr.h / 2 + (hasTwoLines ? 2 : 0), label, {
+        fontFamily: FONT_BODY,
+        fontSize: '14px',
         fontStyle: 'bold',
-        color: '#0F172A',
+        color: '#1E293B',
         align: 'center',
-        lineSpacing: -1,
-        wordWrap: { width: contentW, useAdvancedWrap: true },
+        lineSpacing: 0,
+        padding: { left: 2, right: 2, top: 3, bottom: 3 },
+        wordWrap: { width: textWrapW, useAdvancedWrap: true },
       })
       .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
       .setDepth(3);
 
-    if (price) {
+    if (price && zones.priceRect) {
       this.add
-        .text(contentCenterX, rect.y + rect.h - 10, price, {
-          fontFamily: FONT_FAMILY,
-          fontSize: '10px',
-          fontStyle: 'bold',
-          color: tile.kind === 'tax' ? '#BE123C' : '#334155',
-        })
+        .text(
+          zones.priceRect.x + zones.priceRect.w / 2,
+          zones.priceRect.y + zones.priceRect.h / 2,
+          price,
+          {
+            fontFamily: FONT_BODY,
+            fontSize: '14px',
+            fontStyle: 'bold',
+            color: tile.kind === 'tax' ? '#DC2626' : '#64748B',
+            padding: { left: 2, right: 2, top: 2, bottom: 2 },
+          },
+        )
         .setOrigin(0.5)
+        .setResolution(TEXT_RESOLUTION)
         .setDepth(3);
     }
   }
 
   private createDiceWidgets(): void {
-    const cx = BOARD_INNER_RECT.x + BOARD_INNER_RECT.w / 2;
-    this.diceCenterY = BOARD_INNER_RECT.y + 522;
+    const cx = DICE_TRAY_RECT.x + DICE_TRAY_RECT.w / 2;
+    this.diceCenterY = DICE_TRAY_RECT.y + DICE_TRAY_RECT.h / 2;
 
-    // Nền khay xúc xắc ở giữa dưới của lòng bàn cờ
-    const tray = this.add.graphics();
-    tray.setDepth(3);
-    tray.fillStyle(0xffffff, 0.92);
-    tray.fillRoundedRect(cx - 104, this.diceCenterY - 52, 208, 110, 18);
-    tray.lineStyle(3, 0x0ea5e9, 0.85);
-    tray.strokeRoundedRect(cx - 104, this.diceCenterY - 52, 208, 110, 18);
+    this.diceTrayGraphics = this.add.graphics();
+    this.diceTrayGraphics.setDepth(3);
+    this.drawDiceTray();
 
-    const die1 = this.createSingleDie(cx - 44, this.diceCenterY - 12);
-    const die2 = this.createSingleDie(cx + 44, this.diceCenterY - 12);
+    const die1 = this.createSingleDie(cx - 52, this.diceCenterY - 14);
+    const die2 = this.createSingleDie(cx + 52, this.diceCenterY - 14);
     this.diceViews = [die1, die2];
 
+    // Dùng Be Vietnam Pro cho dòng "Bấm để đổ (Space)" để dấu chồng tiếng Việt ("ể", "ổ") rõ nét tuyệt đối
     this.diceBadgeText = this.add
-      .text(cx, this.diceCenterY + 39, 'Sẵn sàng đổ xúc xắc', {
-        fontFamily: FONT_FAMILY,
-        fontSize: '14px',
+      .text(cx, this.diceCenterY + 46, 'Sẵn sàng đổ xúc xắc', {
+        fontFamily: FONT_BODY,
+        fontSize: '16px',
         fontStyle: 'bold',
-        color: '#0369A1',
+        color: '#0284C7',
+        padding: { left: 6, right: 6, top: 6, bottom: 6 },
       })
       .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
       .setDepth(6);
 
+    const hitZone = this.add
+      .zone(cx, this.diceCenterY, DICE_TRAY_RECT.w, DICE_TRAY_RECT.h)
+      .setInteractive({ useHandCursor: true })
+      .setDepth(7);
+
+    hitZone.on('pointerover', () => {
+      this.diceHovered = true;
+      this.drawDiceTray();
+    });
+    hitZone.on('pointerout', () => {
+      this.diceHovered = false;
+      this.drawDiceTray();
+    });
+    hitZone.on('pointerdown', () => {
+      this.callbacks.onDiceClick();
+    });
+
     this.renderDiceValues(1, 1, false, true);
+  }
+
+  private drawDiceTray(): void {
+    if (!this.diceTrayGraphics) return;
+    const { x, y, w, h } = DICE_TRAY_RECT;
+    const g = this.diceTrayGraphics;
+    g.clear();
+
+    g.fillStyle(0x2b2d42, this.canRoll ? 0.14 : 0.08);
+    g.fillRoundedRect(x + 2, y + 5, w, h, 22);
+
+    const fillHex = this.canRoll && this.diceHovered ? 0xf0f9ff : 0xffffff;
+    g.fillStyle(fillHex, 0.98);
+    g.fillRoundedRect(x, y, w, h, 22);
+
+    if (this.canRoll) {
+      const pulse = 0.55 + Math.sin(this.activePlayerPulse * 0.9) * 0.35;
+      const borderColor = this.diceHovered ? 0x0369a1 : 0x0284c7;
+      g.lineStyle(5, 0x38bdf8, pulse * 0.55);
+      g.strokeRoundedRect(x - 3, y - 3, w + 6, h + 6, 25);
+      g.lineStyle(3.5, borderColor, 1);
+      g.strokeRoundedRect(x, y, w, h, 22);
+    } else {
+      g.lineStyle(3, 0x2b2d42, 0.78);
+      g.strokeRoundedRect(x, y, w, h, 22);
+    }
   }
 
   private createSingleDie(x: number, y: number): DiceView {
@@ -739,16 +986,27 @@ export class BoardScene extends Phaser.Scene {
     container.setDepth(6);
 
     const bg = this.add.graphics();
-    bg.fillStyle(0x0f172a, 0.16);
-    bg.fillRoundedRect(-29, -26, 62, 62, 13);
+    bg.fillStyle(0x2b2d42, 0.14);
+    bg.fillRoundedRect(-31, -28, 66, 66, 14);
     bg.fillStyle(0xffffff, 1);
-    bg.fillRoundedRect(-31, -31, 62, 62, 13);
-    bg.lineStyle(3, 0x1e293b, 1);
-    bg.strokeRoundedRect(-31, -31, 62, 62, 13);
+    bg.fillRoundedRect(-33, -33, 66, 66, 14);
+    bg.lineStyle(3, 0x2b2d42, 1);
+    bg.strokeRoundedRect(-33, -33, 66, 66, 14);
 
     const pips = this.add.graphics();
     container.add([bg, pips]);
     return { container, bg, pips };
+  }
+
+  private updateDiceIdleText(): void {
+    if (!this.diceBadgeText) return;
+    if (this.canRoll) {
+      this.diceBadgeText.setText('Bấm để đổ (Space)');
+      this.diceBadgeText.setColor(this.diceHovered ? '#0369A1' : '#0284C7');
+    } else {
+      this.diceBadgeText.setText('Chờ lượt đổ xúc xắc');
+      this.diceBadgeText.setColor('#64748B');
+    }
   }
 
   private renderDiceValues(d1: number, d2: number, isDouble: boolean, idle = false): void {
@@ -757,14 +1015,15 @@ export class BoardScene extends Phaser.Scene {
     this.drawDiePips(this.diceViews[1], d2);
 
     if (idle) {
-      this.diceBadgeText.setText('Sẵn sàng đổ xúc xắc');
-      this.diceBadgeText.setColor('#475569');
+      this.updateDiceIdleText();
     } else if (isDouble) {
-      this.diceBadgeText.setText(`Tổng ${d1 + d2} • ĐÔI! 🎉`);
+      this.diceBadgeText.setText(
+        this.canRoll ? `ĐÔI ${d1 + d2}! Bấm đổ tiếp` : `Tổng ${d1 + d2} • ĐÔI!`,
+      );
       this.diceBadgeText.setColor('#DC2626');
     } else {
-      this.diceBadgeText.setText(`Tổng ${d1 + d2}`);
-      this.diceBadgeText.setColor('#0369A1');
+      this.diceBadgeText.setText(this.canRoll ? 'Bấm để đổ (Space)' : `Tổng ${d1 + d2}`);
+      this.diceBadgeText.setColor(this.canRoll ? '#0284C7' : '#1E293B');
     }
   }
 
@@ -772,19 +1031,19 @@ export class BoardScene extends Phaser.Scene {
     const clamped = Math.min(6, Math.max(1, value));
     const coords = DICE_PIP_LAYOUT[clamped];
     die.pips.clear();
-    const pipColor = clamped === 1 || clamped === 4 ? 0xdc2626 : 0x0f172a;
+    const pipColor = clamped === 1 || clamped === 4 ? 0xdc2626 : 0x2b2d42;
     die.pips.fillStyle(pipColor, 1);
     for (const [px, py] of coords) {
-      die.pips.fillCircle(px * 14, py * 14, clamped === 1 ? 7.5 : 5.5);
+      die.pips.fillCircle(px * 15, py * 15, clamped === 1 ? 8 : 5.8);
     }
   }
 
   private playDiceRollAnimation(finalDice: [number, number]): Promise<void> {
     if (!this.diceViews) return Promise.resolve();
     const [d1View, d2View] = this.diceViews;
-    const baseY = this.diceCenterY - 12;
+    const baseY = this.diceCenterY - 14;
     this.diceBadgeText.setText('Đang đổ...');
-    this.diceBadgeText.setColor('#D97706');
+    this.diceBadgeText.setColor('#F59E0B');
 
     return new Promise((resolve) => {
       let tick = 0;
@@ -809,14 +1068,10 @@ export class BoardScene extends Phaser.Scene {
             d2View.container.setAngle(0);
             d1View.container.y = baseY;
             d2View.container.y = baseY;
-            this.renderDiceValues(
-              finalDice[0],
-              finalDice[1],
-              finalDice[0] === finalDice[1],
-            );
+            this.renderDiceValues(finalDice[0], finalDice[1], finalDice[0] === finalDice[1]);
             this.tweens.add({
               targets: [d1View.container, d2View.container],
-              scale: { from: 1.22, to: 1 },
+              scale: { from: 1.2, to: 1 },
               duration: 180,
               ease: 'Back.Out',
               onComplete: () => resolve(),
@@ -855,7 +1110,6 @@ export class BoardScene extends Phaser.Scene {
     this.tileOverlayGraphics.clear();
     this.tileOverlayGraphics.setDepth(4);
 
-    // Xóa các nhãn thế chấp cũ nếu có
     this.children
       .getAll()
       .filter((obj) => obj.getData('dynamicOverlay') === true)
@@ -869,69 +1123,83 @@ export class BoardScene extends Phaser.Scene {
       const visual = this.playerVisuals.find((v) => v.playerId === prop.ownerId);
       const ownerColorHex = visual?.character.color ?? '#0EA5E9';
       const ownerColor = Phaser.Display.Color.HexStringToColor(ownerColorHex).color;
+      const ownerMark = visual?.character.ownerMark ?? String(prop.ownerId + 1);
 
-      // Viền màu chủ sở hữu sát cạnh ô
-      this.tileOverlayGraphics.lineStyle(4, ownerColor, 0.95);
-      this.tileOverlayGraphics.strokeRect(rect.x + 2, rect.y + 2, rect.w - 4, rect.h - 4);
+      // Viền mảnh theo màu chủ đất sát mép trong ô (dấu hiệu phụ)
+      this.tileOverlayGraphics.lineStyle(2.5, ownerColor, 0.72);
+      this.tileOverlayGraphics.strokeRect(rect.x + 1.5, rect.y + 1.5, rect.w - 3, rect.h - 3);
 
-      // Chấm huy hiệu chủ sở hữu ở góc ô
-      const badgeX = rect.side === 'left' ? rect.x + 12 : rect.x + rect.w - 11;
-      const badgeY = rect.side === 'top' ? rect.y + 12 : rect.y + rect.h - 12;
+      // Kẹp đánh dấu chủ đất nhỏ ở mép ngoài khung bàn cờ (khác hẳn kiểu quân cờ tròn!)
+      const marker = getOwnerMarkerRect(tile.index);
       this.tileOverlayGraphics.fillStyle(ownerColor, 1);
-      this.tileOverlayGraphics.fillCircle(badgeX, badgeY, 6.5);
-      this.tileOverlayGraphics.lineStyle(1.5, 0xffffff, 1);
-      this.tileOverlayGraphics.strokeCircle(badgeX, badgeY, 6.5);
+      this.tileOverlayGraphics.fillRoundedRect(marker.x, marker.y, marker.w, marker.h, 4);
+      this.tileOverlayGraphics.lineStyle(1.4, 0xffffff, 1);
+      this.tileOverlayGraphics.strokeRoundedRect(marker.x, marker.y, marker.w, marker.h, 4);
 
-      // Nếu đang thế chấp -> phủ mờ + chữ TC
+      const markText = this.add
+        .text(marker.x + marker.w / 2, marker.y + marker.h / 2 + 0.5, ownerMark, {
+          fontFamily: FONT_BODY,
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: '#FFFFFF',
+          padding: { top: 1, bottom: 1 },
+        })
+        .setOrigin(0.5)
+        .setResolution(TEXT_RESOLUTION)
+        .setDepth(6);
+      markText.setData('dynamicOverlay', true);
+
+      // Nếu đang thế chấp -> phủ mờ + nhãn THẾ CHẤP
       if (prop.mortgaged) {
-        this.tileOverlayGraphics.fillStyle(0x0f172a, 0.45);
+        this.tileOverlayGraphics.fillStyle(0x2b2d42, 0.42);
         this.tileOverlayGraphics.fillRect(rect.x + 2, rect.y + 2, rect.w - 4, rect.h - 4);
         const tag = this.add
           .text(rect.centerX, rect.centerY, 'THẾ CHẤP', {
-            fontFamily: FONT_FAMILY,
-            fontSize: '9.5px',
+            fontFamily: FONT_BODY,
+            fontSize: '11px',
             fontStyle: 'bold',
             color: '#FEF08A',
-            backgroundColor: '#991B1B',
+            backgroundColor: '#DC2626',
             padding: { x: 4, y: 2 },
           })
           .setOrigin(0.5)
-          .setDepth(5);
+          .setResolution(TEXT_RESOLUTION)
+          .setDepth(8);
         tag.setData('dynamicOverlay', true);
       }
 
-      // Vẽ nhà (1-4 căn xanh lá) hoặc cao ốc (đỏ cam) trên dải màu
+      // Vẽ nhà (1–4 căn xanh lá #16A34A) hoặc cao ốc (đỏ #DC2626) trên dải màu
       if (tile.kind === 'property' && rect.bandRect && (prop.hasHotel || prop.houses > 0)) {
         const br = rect.bandRect;
         if (prop.hasHotel) {
           this.tileOverlayGraphics.fillStyle(0xdc2626, 1);
           this.tileOverlayGraphics.fillRoundedRect(
-            br.x + br.w / 2 - 9,
+            br.x + br.w / 2 - 11,
             br.y + br.h / 2 - 7,
-            18,
+            22,
             14,
             3,
           );
-          this.tileOverlayGraphics.lineStyle(1.5, 0xfef08a, 1);
+          this.tileOverlayGraphics.lineStyle(1.5, 0xffffff, 1);
           this.tileOverlayGraphics.strokeRoundedRect(
-            br.x + br.w / 2 - 9,
+            br.x + br.w / 2 - 11,
             br.y + br.h / 2 - 7,
-            18,
+            22,
             14,
             3,
           );
         } else {
           const isHorizontal = rect.side === 'top' || rect.side === 'bottom';
           const count = prop.houses;
-          const step = 12;
+          const step = 14;
           const start = -((count - 1) * step) / 2;
           for (let h = 0; h < count; h += 1) {
             const hx = br.x + br.w / 2 + (isHorizontal ? start + h * step : 0);
             const hy = br.y + br.h / 2 + (isHorizontal ? 0 : start + h * step);
             this.tileOverlayGraphics.fillStyle(0x16a34a, 1);
-            this.tileOverlayGraphics.fillRoundedRect(hx - 4.5, hy - 4.5, 9, 9, 2);
-            this.tileOverlayGraphics.lineStyle(1.2, 0xffffff, 1);
-            this.tileOverlayGraphics.strokeRoundedRect(hx - 4.5, hy - 4.5, 9, 9, 2);
+            this.tileOverlayGraphics.fillRoundedRect(hx - 5, hy - 5, 10, 10, 2);
+            this.tileOverlayGraphics.lineStyle(1.4, 0xffffff, 1);
+            this.tileOverlayGraphics.strokeRoundedRect(hx - 5, hy - 5, 10, 10, 2);
           }
         }
       }
@@ -944,7 +1212,7 @@ export class BoardScene extends Phaser.Scene {
 
     if (this.hoveredTileIndex !== null) {
       const r = TILE_RECTS[this.hoveredTileIndex];
-      this.highlightGraphics.lineStyle(3, 0x0ea5e9, 0.9);
+      this.highlightGraphics.lineStyle(3, 0x0284c7, 0.85);
       this.highlightGraphics.strokeRect(r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3);
     }
 
@@ -954,9 +1222,12 @@ export class BoardScene extends Phaser.Scene {
       this.highlightGraphics.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
     }
 
-    if (this.lastState?.pendingBuyTileIndex !== null && this.lastState?.pendingBuyTileIndex !== undefined) {
+    if (
+      this.lastState?.pendingBuyTileIndex !== null &&
+      this.lastState?.pendingBuyTileIndex !== undefined
+    ) {
       const r = TILE_RECTS[this.lastState.pendingBuyTileIndex];
-      this.highlightGraphics.lineStyle(4, 0x10b981, 0.95);
+      this.highlightGraphics.lineStyle(4, 0x16a34a, 0.95);
       this.highlightGraphics.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
     }
   }
@@ -968,7 +1239,7 @@ export class BoardScene extends Phaser.Scene {
 
     for (const character of DEFAULT_CHARACTERS) {
       const key = `${TOKEN_TEXTURE_PREFIX}${character.id}`;
-      tasks.push(this.loadImageTexture(key, svgToDataUri(buildCharacterSvg(character, 68))));
+      tasks.push(this.loadImageTexture(key, getCharacterTokenSrc(character, 96)));
     }
 
     return Promise.all(tasks).then(() => undefined);
@@ -994,15 +1265,11 @@ export class BoardScene extends Phaser.Scene {
   private addSkylineArtwork(): void {
     if (!this.textures.exists(SKYLINE_TEXTURE_KEY)) return;
     const cx = BOARD_INNER_RECT.x + BOARD_INNER_RECT.w / 2;
-    const art = this.add.image(cx, BOARD_INNER_RECT.y + 278, SKYLINE_TEXTURE_KEY);
-    art.setDisplaySize(574, 306);
-    art.setDepth(3);
-
-    // Viền bo nhẹ quanh tranh
-    const frame = this.add.graphics();
-    frame.setDepth(4);
-    frame.lineStyle(3, 0x0f172a, 0.25);
-    frame.strokeRoundedRect(cx - 287, BOARD_INNER_RECT.y + 125, 574, 306, 18);
+    const artY = BOARD_INNER_RECT.y + 224;
+    const art = this.add.image(cx, artY, SKYLINE_TEXTURE_KEY);
+    art.setDisplaySize(680, 220);
+    art.setAlpha(0.75);
+    art.setDepth(2.5);
   }
 
   private rebuildTokens(): void {
@@ -1010,31 +1277,35 @@ export class BoardScene extends Phaser.Scene {
     this.tokenContainers.clear();
     this.tokenGlows.clear();
 
+    const baseR = BASE_TOKEN_DIAMETER / 2; // 17px -> đường kính cơ sở đúng BASE_TOKEN_DIAMETER
+
     for (const visual of this.playerVisuals) {
       const key = `${TOKEN_TEXTURE_PREFIX}${visual.character.id}`;
       const container = this.add.container(0, 0);
       container.setDepth(10 + visual.playerId);
 
-      const shadow = this.add.ellipse(0, 15, 22, 8, 0x0f172a, 0.35);
-      const glow = this.add.circle(
-        0,
-        0,
-        19,
-        Phaser.Display.Color.HexStringToColor(visual.character.color).color,
-        0.5,
-      );
-      glow.setStrokeStyle(3, 0xfef08a, 1);
+      // Bóng đổ quân cờ
+      const shadow = this.add.ellipse(0, baseR - 1, BASE_TOKEN_DIAMETER * 0.72, 7, 0x2b2d42, 0.34);
 
+      // Vòng sáng báo tới lượt
+      const glow = this.add.circle(0, 0, baseR + 3, 0xf59e0b, 0.35);
+      glow.setStrokeStyle(2.5, 0xf59e0b, 0.95);
+
+      // Viền trắng đậm cho quân cờ
+      const whiteRim = this.add.circle(0, 0, baseR, 0xffffff, 1);
+      whiteRim.setStrokeStyle(1.8, 0x2b2d42, 0.9);
+
+      const innerSize = BASE_TOKEN_DIAMETER - 4;
       const sprite = this.textures.exists(key)
-        ? this.add.image(0, 0, key).setDisplaySize(33, 33)
+        ? this.add.image(0, 0, key).setDisplaySize(innerSize, innerSize)
         : this.add.circle(
             0,
             0,
-            14,
+            innerSize / 2,
             Phaser.Display.Color.HexStringToColor(visual.character.color).color,
           );
 
-      container.add([shadow, glow, sprite]);
+      container.add([shadow, glow, whiteRim, sprite]);
       this.tokenContainers.set(visual.playerId, container);
       this.tokenGlows.set(visual.playerId, glow);
     }
@@ -1054,16 +1325,40 @@ export class BoardScene extends Phaser.Scene {
     }
 
     byTile.forEach((playerIds, tileIndex) => {
-      const rect = TILE_RECTS[tileIndex];
-      const tokenScale = tileIndex === 0 && playerIds.length >= 2 ? 0.85 : 1;
+      if (tileIndex === 10) {
+        const jailedIds = playerIds.filter((pid) => state.players[pid]?.inJail);
+        const visitingIds = playerIds.filter((pid) => !state.players[pid]?.inJail);
+
+        jailedIds.forEach((pid, slotIdx) => {
+          const container = this.tokenContainers.get(pid);
+          if (!container) return;
+          const placement = getJailTokenPlacement(slotIdx, jailedIds.length, true);
+          container.setVisible(true);
+          container.setScale(placement.diameter / BASE_TOKEN_DIAMETER);
+          container.x = placement.x;
+          container.y = placement.y;
+        });
+
+        visitingIds.forEach((pid, slotIdx) => {
+          const container = this.tokenContainers.get(pid);
+          if (!container) return;
+          const placement = getJailTokenPlacement(slotIdx, visitingIds.length, false);
+          container.setVisible(true);
+          container.setScale(placement.diameter / BASE_TOKEN_DIAMETER);
+          container.x = placement.x;
+          container.y = placement.y;
+        });
+        return;
+      }
+
       playerIds.forEach((pid, slotIdx) => {
         const container = this.tokenContainers.get(pid);
         if (!container) return;
+        const placement = getTokenPlacement(tileIndex, slotIdx, playerIds.length, false);
         container.setVisible(true);
-        container.setScale(tokenScale);
-        const offset = getTokenSlotOffset(slotIdx, playerIds.length, tileIndex);
-        container.x = rect.centerX + offset.dx;
-        container.y = rect.centerY + offset.dy;
+        container.setScale(placement.diameter / BASE_TOKEN_DIAMETER);
+        container.x = placement.x;
+        container.y = placement.y;
       });
     });
   }
@@ -1078,13 +1373,13 @@ export class BoardScene extends Phaser.Scene {
     if (!container) return Promise.resolve();
 
     this.animatingTokens = true;
-    container.setScale(1);
+    container.setScale(0.92);
     container.setDepth(25);
 
     if (sentToJail) {
       const startX = container.x;
       const startY = container.y;
-      const dest = TILE_RECTS[toPos];
+      const dest = getJailTokenPlacement(0, 1, true);
       return new Promise((resolve) => {
         this.tweens.addCounter({
           from: 0,
@@ -1094,8 +1389,8 @@ export class BoardScene extends Phaser.Scene {
           onUpdate: (tween) => {
             const t = tween.getValue() ?? 0;
             const arc = Math.sin(t * Math.PI) * 65;
-            container.x = startX + (dest.centerX - startX) * t;
-            container.y = startY + (dest.centerY - startY) * t - arc;
+            container.x = startX + (dest.x - startX) * t;
+            container.y = startY + (dest.y - startY) * t - arc;
           },
           onComplete: () => {
             container.setDepth(10 + playerId);
@@ -1122,11 +1417,9 @@ export class BoardScene extends Phaser.Scene {
           resolve();
           return;
         }
-        const tileRect = TILE_RECTS[path[idx]];
+        const dest = getTokenPlacement(path[idx], 0, 1, false);
         const startX = container.x;
         const startY = container.y;
-        const targetX = tileRect.centerX;
-        const targetY = tileRect.centerY;
 
         this.tweens.addCounter({
           from: 0,
@@ -1136,8 +1429,8 @@ export class BoardScene extends Phaser.Scene {
           onUpdate: (tween) => {
             const t = tween.getValue() ?? 0;
             const hop = Math.sin(t * Math.PI) * 18;
-            container.x = startX + (targetX - startX) * t;
-            container.y = startY + (targetY - startY) * t - hop;
+            container.x = startX + (dest.x - startX) * t;
+            container.y = startY + (dest.y - startY) * t - hop;
           },
           onComplete: () => {
             runStep(idx + 1);
