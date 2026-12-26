@@ -478,6 +478,78 @@ body {
   border-left-color: #0891b2;
 }
 
+.log-skill {
+  background: #fffbeb;
+  border-left-color: #f59e0b;
+}
+
+.btn-skill {
+  background: linear-gradient(135deg, #7c3aed, #6d28d9);
+  color: #ffffff;
+}
+
+.player-skill-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.skill-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.skill-ready {
+  background: #ede9fe;
+  color: #5b21b6;
+  border: 1.5px solid #a78bfa;
+}
+
+.skill-cd {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1.5px solid #cbd5e1;
+}
+
+.skill-voucher {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1.5px solid #f59e0b;
+}
+
+.setup-toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.setup-toggle-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
+.setup-skill-hint {
+  margin-top: 3px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 4px 7px;
+}
+
 .action-secondary-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

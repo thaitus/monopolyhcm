@@ -9,15 +9,21 @@ import {
 } from '../data';
 import {
   calculateNetWorth,
+  calculateRent,
   canBuildOnTile,
   canMortgageTile,
   canSellBuildingOnTile,
   canUnmortgageTile,
   countOwnedInGroup,
+  findNearestTileIndex,
+  getChuTuActiveSkillCash,
+  getEffectiveBuildCost,
+  getEffectivePurchasePrice,
+  getEffectiveUnmortgageCost,
   getMortgageValue,
   getPropertyGroupTiles,
+  getStationTiles,
   getTile,
-  getUnmortgageCost,
   isPropertyTile,
   isPurchasableTile,
   nextFloat,
@@ -25,6 +31,7 @@ import {
   ownsFullGroup,
   roundMoney,
   validateAction,
+  validateUseActiveSkill,
   type GameAction,
   type GameState,
   type RngState,
@@ -174,7 +181,8 @@ function chooseBuildAction(
 
     const currentLevel = prop.hasHotel ? 5 : prop.houses;
     const effectiveReserve = getEffectiveBuildReserve(config, reserveCash, currentLevel);
-    if (player.cash - tile.housePrice < effectiveReserve) continue;
+    const buildCost = getEffectiveBuildCost(state, playerId, tile.index);
+    if (player.cash - buildCost < effectiveReserve) continue;
 
     const score = evaluateBuildPriority(state, playerId, tile.index, profile);
     if (score > bestScore) {
@@ -207,14 +215,16 @@ function chooseMortgageToBuildAction(
     if (!prop || prop.ownerId !== playerId) return false;
     if (!ownsFullGroup(state, playerId, t.group)) return false;
     if (prop.hasHotel || prop.houses >= 3) return false;
-    const needed = t.housePrice + getEffectiveBuildReserve(config, reserveCash, prop.houses);
+    const buildCost = getEffectiveBuildCost(state, playerId, t.index);
+    const needed = buildCost + getEffectiveBuildReserve(config, reserveCash, prop.houses);
     return player.cash < needed;
   });
   if (!targetBuildTile || !isPropertyTile(targetBuildTile)) return null;
 
   const buildProp = state.properties[targetBuildTile.index];
   const neededCash =
-    targetBuildTile.housePrice + getEffectiveBuildReserve(config, reserveCash, buildProp.houses);
+    getEffectiveBuildCost(state, playerId, targetBuildTile.index) +
+    getEffectiveBuildReserve(config, reserveCash, buildProp.houses);
 
   // Chỉ thế chấp khi tổng tiền sau thế chấp đủ xây ngay để tránh cầm đất vô ích.
   const spareCandidates = BOARD_TILES.filter((t) => {
@@ -265,7 +275,7 @@ function chooseUnmortgageAction(
     if (memory.mortgagedTiles.has(tile.index)) continue;
     if (!canUnmortgageTile(state, playerId, tile.index).ok) continue;
 
-    const cost = getUnmortgageCost(tile.index);
+    const cost = getEffectiveUnmortgageCost(state, playerId, tile.index);
     if (player.cash - cost < reserveCash * AI_TUNING.unmortgageBufferRatio) continue;
 
     let priority = tile.price;
@@ -493,6 +503,152 @@ function tryBuildStrategicTradeProposal(
   return { action: null, rng: nextRng };
 }
 
+function considerActiveSkill(
+  state: GameState,
+  playerId: number,
+  config: AiAgentConfig,
+  reserveCash: number,
+  rng: RngState,
+): { useSkill: boolean; rng: RngState } {
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || !validateUseActiveSkill(state, playerId).ok) {
+    return { useSkill: false, rng };
+  }
+
+  const profile = AI_PROFILES[config.personality];
+  const difficulty = AI_DIFFICULTIES[config.difficulty];
+  const isEasy = config.difficulty === 'easy';
+  const isHard = config.difficulty === 'hard';
+
+  switch (player.skillId) {
+    case 'player_main': {
+      const stationIdx = findNearestTileIndex(
+        player.position,
+        getStationTiles().map((t) => t.index),
+      );
+      const stationProp = state.properties[stationIdx];
+      const wrapsGo = stationIdx < player.position;
+      const stationIsUnowned = stationProp?.ownerId === null;
+      const stationIsOpponent =
+        stationProp?.ownerId !== null && stationProp?.ownerId !== playerId && !stationProp?.mortgaged;
+      const stationRent = stationIsOpponent
+        ? calculateRent(state, stationIdx, 0, { payerId: playerId })
+        : 0;
+
+      if (isEasy) {
+        const roll = nextFloat(rng);
+        return { useSkill: roll.value < 0.35, rng: roll.rng };
+      }
+
+      if (isHard) {
+        const danger = estimateDangerRentAhead(state, playerId, 12);
+        const goodUnowned = stationIsUnowned && player.cash >= GAME_RULES.stationPrice;
+        const goodEscape = danger.maxRentAhead >= 220 && stationRent < danger.maxRentAhead * 0.5;
+        const goodPassGo = wrapsGo && player.cash < reserveCash + 180 && stationRent <= 50;
+        return { useSkill: goodUnowned || goodEscape || goodPassGo, rng };
+      }
+
+      // normal
+      return {
+        useSkill:
+          (stationIsUnowned && player.cash >= GAME_RULES.stationPrice) ||
+          (wrapsGo && player.cash < reserveCash && !stationIsOpponent),
+        rng,
+      };
+    }
+
+    case 'co_sau': {
+      if (state.pendingBuyTileIndex === null) return { useSkill: false, rng };
+      const tile = getTile(state.pendingBuyTileIndex);
+      if (!isPurchasableTile(tile)) return { useSkill: false, rng };
+
+      if (isEasy) {
+        const roll = nextFloat(rng);
+        return { useSkill: roll.value < 0.45 && player.cash >= tile.price * 0.75, rng: roll.rng };
+      }
+
+      const valuation = evaluateTileValue(state, playerId, tile.index, profile, difficulty);
+      const discountEst = Math.min(80, roundMoney(tile.price * 0.25));
+      const discountedPrice = tile.price - discountEst;
+      if (player.cash < discountedPrice) return { useSkill: false, rng };
+
+      if (isHard) {
+        // Chỉ kích hoạt khi tiết kiệm lớn (ô >= 220 tr) hoặc giúp đủ bộ / chặn bộ / đủ tiền mua nhờ giảm giá
+        const savesBig = tile.price >= 220;
+        const crucial =
+          valuation.completesOwnMonopoly ||
+          valuation.blocksOpponentMonopoly ||
+          player.cash < tile.price;
+        return { useSkill: savesBig || crucial, rng };
+      }
+
+      return {
+        useSkill: tile.price >= 180 || valuation.completesOwnMonopoly || player.cash < tile.price,
+        rng,
+      };
+    }
+
+    case 'chu_tu': {
+      const cashGain = getChuTuActiveSkillCash(state, playerId);
+      if (isEasy) {
+        const roll = nextFloat(rng);
+        return { useSkill: roll.value < 0.55, rng: roll.rng };
+      }
+      if (isHard) {
+        const bigPayout = cashGain >= 120;
+        const solidPayout = cashGain >= 90 && player.cash < reserveCash * 1.45;
+        const emergency = player.cash < Math.max(160, reserveCash * 0.9);
+        return { useSkill: bigPayout || solidPayout || emergency, rng };
+      }
+      return { useSkill: cashGain >= 90 || player.cash < reserveCash, rng };
+    }
+
+    case 'anh_bay': {
+      const unownedRatio = countUnownedPurchasableTiles(state).ratio;
+      const danger = estimateDangerRentAhead(state, playerId, 12);
+
+      if (isEasy) {
+        const roll = nextFloat(rng);
+        return {
+          useSkill:
+            (player.inJail && state.phase === 'pre_roll' && roll.value < 0.65) ||
+            (!player.inJail && state.phase === 'post_roll' && roll.value < 0.5),
+          rng: roll.rng,
+        };
+      }
+
+      if (player.inJail && state.phase === 'pre_roll') {
+        if (isHard) {
+          return {
+            useSkill:
+              unownedRatio >= AI_TUNING.earlyGameUnownedRatio ||
+              danger.maxRentAhead < profile.preferredJailStayDangerRent,
+            rng,
+          };
+        }
+        return { useSkill: unownedRatio >= 0.25, rng };
+      }
+
+      if (!player.inJail && state.phase === 'post_roll') {
+        if (isHard) {
+          return {
+            useSkill:
+              unownedRatio >= 0.25 &&
+              danger.maxRentAhead < Math.max(260, player.cash * 0.55),
+            rng,
+          };
+        }
+        return { useSkill: unownedRatio >= 0.3 && danger.maxRentAhead < 380, rng };
+      }
+
+      return { useSkill: false, rng };
+    }
+
+    default:
+      return { useSkill: false, rng };
+  }
+}
+
 /**
  * Hàm quyết định hành động thuần cho AI.
  * CHỈ đọc trạng thái công khai của `state` (KHÔNG đọc `state.rng` hay `state.decks`).
@@ -639,7 +795,20 @@ export function chooseAiAction(
   if (state.phase === 'buy_decision' && state.pendingBuyTileIndex !== null) {
     const tileIndex = state.pendingBuyTileIndex;
     const tile = getTile(tileIndex);
-    if (!isPurchasableTile(tile) || player.cash < tile.price) {
+    if (!isPurchasableTile(tile)) {
+      return { action: { type: 'decline_property' }, rng, memory };
+    }
+
+    if (player.skillId === 'co_sau') {
+      const skillCheck = considerActiveSkill(state, playerId, config, reserveCash, rng);
+      rng = skillCheck.rng;
+      if (skillCheck.useSkill) {
+        return { action: { type: 'use_active_skill' }, rng, memory };
+      }
+    }
+
+    const priceInfo = getEffectivePurchasePrice(state, playerId, tileIndex);
+    if (player.cash < priceInfo.finalPrice) {
       return { action: { type: 'decline_property' }, rng, memory };
     }
 
@@ -647,11 +816,12 @@ export function chooseAiAction(
     const noisyVal = applyNoise(valuation.estimatedValue, difficulty.valuationNoise, rng);
     rng = noisyVal.rng;
 
-    const cashAfter = player.cash - tile.price;
+    const effectivePrice = priceInfo.finalPrice;
+    const cashAfter = player.cash - effectivePrice;
     const worthBuying =
       config.difficulty === 'hard'
-        ? noisyVal.value >= tile.price * Math.min(profile.buyValueRatio, 0.72)
-        : noisyVal.value >= tile.price * profile.buyValueRatio;
+        ? noisyVal.value >= effectivePrice * Math.min(profile.buyValueRatio, 0.72)
+        : noisyVal.value >= effectivePrice * profile.buyValueRatio;
     const safeCash =
       config.difficulty === 'hard'
         ? cashAfter >= Math.min(reserveCash * 0.35, 90) ||
@@ -671,6 +841,14 @@ export function chooseAiAction(
 
   // 5. Pha trước khi đổ xúc xắc
   if (state.phase === 'pre_roll') {
+    if (player.skillId === 'chu_tu') {
+      const skillCheck = considerActiveSkill(state, playerId, config, reserveCash, rng);
+      rng = skillCheck.rng;
+      if (skillCheck.useSkill) {
+        return { action: { type: 'use_active_skill' }, rng, memory };
+      }
+    }
+
     if (player.inJail) {
       const unownedRatio = countUnownedPurchasableTiles(state).ratio;
       const boardDanger = estimateDangerRentAhead(state, playerId, 12);
@@ -680,6 +858,13 @@ export function chooseAiAction(
         boardDanger.maxRentAhead >= profile.preferredJailStayDangerRent;
 
       if (!shouldStayInJail) {
+        if (player.skillId === 'anh_bay') {
+          const skillCheck = considerActiveSkill(state, playerId, config, reserveCash, rng);
+          rng = skillCheck.rng;
+          if (skillCheck.useSkill) {
+            return { action: { type: 'use_active_skill' }, rng, memory };
+          }
+        }
         if (player.jailFreeCards.length > 0) {
           return { action: { type: 'use_jail_card' }, rng, memory };
         }
@@ -706,11 +891,27 @@ export function chooseAiAction(
       }
     }
 
+    if (player.skillId === 'player_main' && !player.inJail) {
+      const skillCheck = considerActiveSkill(state, playerId, config, reserveCash, rng);
+      rng = skillCheck.rng;
+      if (skillCheck.useSkill) {
+        return { action: { type: 'use_active_skill' }, rng, memory };
+      }
+    }
+
     return { action: { type: 'roll_dice' }, rng, memory };
   }
 
   // 6. Pha sau khi đi xong
   if (state.phase === 'post_roll') {
+    if (player.skillId === 'chu_tu') {
+      const skillCheck = considerActiveSkill(state, playerId, config, reserveCash, rng);
+      rng = skillCheck.rng;
+      if (skillCheck.useSkill) {
+        return { action: { type: 'use_active_skill' }, rng, memory };
+      }
+    }
+
     if (memory.actionsTaken < AI_TUNING.maxManagementActionsPerTurn) {
       const buildAct = chooseBuildAction(state, playerId, config, reserveCash);
       if (buildAct && validateAction(state, playerId, buildAct).ok) {
@@ -756,6 +957,13 @@ export function chooseAiAction(
 
     if (state.extraRollEarned) {
       return { action: { type: 'roll_dice' }, rng, memory };
+    }
+    if (player.skillId === 'anh_bay') {
+      const skillCheck = considerActiveSkill(state, playerId, config, reserveCash, rng);
+      rng = skillCheck.rng;
+      if (skillCheck.useSkill) {
+        return { action: { type: 'use_active_skill' }, rng, memory };
+      }
     }
     return { action: { type: 'end_turn' }, rng, memory };
   }

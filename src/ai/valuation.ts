@@ -13,6 +13,7 @@ import {
   countOwnedStations,
   countOwnedUtilities,
   getBuildingLevel,
+  getEffectiveTaxAmount,
   getMortgageValue,
   getPropertyGroupTiles,
   getTile,
@@ -95,11 +96,11 @@ export function estimateDangerRentAhead(
     let cost = 0;
 
     if (tile.kind === 'tax') {
-      cost = tile.amount;
+      cost = getEffectiveTaxAmount(state, playerId, tile.amount);
     } else if (isPurchasableTile(tile)) {
       const prop = state.properties[targetIdx];
       if (prop && prop.ownerId !== null && prop.ownerId !== playerId && !prop.mortgaged) {
-        cost = calculateRent(state, targetIdx, steps);
+        cost = calculateRent(state, targetIdx, steps, { payerId: playerId });
       }
     }
 

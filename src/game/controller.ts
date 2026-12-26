@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { AI_DIFFICULTIES, DEFAULT_CHARACTERS } from '../data';
+import { AI_DIFFICULTIES, DEFAULT_CHARACTERS, type CharacterSkillId } from '../data';
 import {
   applyAction,
   createGame,
@@ -262,7 +262,11 @@ export class GameController {
 
     this.state = createGame({
       seed: payload.seed,
-      players: payload.names.map((name) => ({ name })),
+      skillsEnabled: payload.skillsEnabled,
+      players: payload.names.map((name, idx) => ({
+        name,
+        skillId: (DEFAULT_CHARACTERS[idx]?.id as CharacterSkillId | undefined) ?? null,
+      })),
     });
 
     this.scene.setPlayerVisuals(
@@ -346,6 +350,27 @@ export class GameController {
           this.showAiSpeech(ownerId, picked.line);
         }
       }
+    }
+
+    const movedBySkill =
+      action.type === 'use_active_skill' &&
+      prevState.players[playerId]?.position !== this.state.players[playerId]?.position;
+
+    if (movedBySkill) {
+      this.busy = true;
+      this.selectedTileIndex = null;
+      this.scene.setSelectedTile(null);
+      this.renderHud();
+
+      await this.scene.animateMoveOnly(prevState, this.state, playerId);
+
+      this.busy = false;
+      if (newCardLogged && this.state.lastDrawnCardId) {
+        this.showCardToast(this.state.lastDrawnCardId);
+      }
+      this.renderHud();
+      this.scheduleAiTurnIfNeeded();
+      return;
     }
 
     if (action.type === 'roll_dice' || (action.type === 'pay_debt' && prevState.players[playerId]?.position !== this.state.players[playerId]?.position)) {

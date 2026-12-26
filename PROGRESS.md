@@ -1,14 +1,14 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Giai đoạn 4 (đấu giá, đổi đất, thế chấp, nợ và phá sản trên UI) đã đạt, đã kiểm chứng bằng ván chơi thật qua giao diện, commit và push. Chờ duyệt bảng kỹ năng nhân vật cho Giai đoạn 5 (chưa viết code).
+Giai đoạn 4 và Đợt 5A (kỹ năng nhân vật) đã duyệt, commit và push. Chưa làm Đợt 5B (Sự kiện thành phố & Thẻ mưu kế) trong phiên này.
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
 - [x] 2. Bàn cờ, quân cờ, xúc xắc, 4 người 1 máy (54/54 test đạt, build đạt — ĐẠT)
 - [x] 3. AI và 3 tính cách (Khó vs Dễ 70,57%, Khó vs Thường 55,15% trên seed mới, build đạt — ĐẠT)
 - [x] 4. Đấu giá, đổi đất, thế chấp, phá sản trên UI (77/77 test, build đạt, đã chơi ván thật đủ 7 luồng 0 lỗi console — ĐẠT)
-- [ ] 5. Sự kiện, kỹ năng, thẻ mưu kế (duyệt bảng kỹ năng trước)
+- [ ] 5. Sự kiện, kỹ năng, thẻ mưu kế (Đợt 5A kỹ năng — ĐẠT, đã duyệt, commit & push; chưa làm Đợt 5B)
 - [ ] 6. Lưu game, chiến dịch, mở khóa (duyệt luật 4 chương trước)
 - [ ] 7. Hoạt ảnh, âm thanh, cân bằng
 
@@ -21,6 +21,12 @@ Giai đoạn 4 (đấu giá, đổi đất, thế chấp, nợ và phá sản tr
 - Ra Trạm kẹt xe bằng đổ đôi: được đi, không đổ thêm.
 - File lưu giữ cả trạng thái PRNG.
 - Mô phỏng AI: tối đa 500 vòng mỗi ván, quá thì tính hòa.
+- Tắt kỹ năng (`skillsEnabled: false`): game chạy y như hiện tại.
+- AI phải biết dùng kỹ năng chủ động và thẻ mưu kế; mức Khó dùng đúng lúc hơn (không gian lận).
+- **Quy tắc Đợt 5B đã chốt:**
+  - Thẻ **hoãn nợ**: hoãn đúng **2 vòng**; đang có khoản nợ hoãn thì **không được mua đất hay xây nhà**; mỗi lúc **chỉ được hoãn 1 khoản nợ**; hết hạn mà không trả được thì **phá sản**.
+  - Thẻ **±1 bước**: dùng **sau khi đổ xúc xắc, trước khi quân cờ di chuyển**.
+  - **Sự kiện thành phố**: cứ 5 vòng có 1 sự kiện kéo dài 2 vòng, báo trước 1 vòng; chọn sự kiện bằng **PRNG có seed**; **không chồng nhau**.
 
 ## Lỗi còn mở
 (chưa có)
@@ -74,4 +80,18 @@ Giai đoạn 4 (đấu giá, đổi đất, thế chấp, nợ và phá sản tr
   - Hai điểm ở ảnh dựng trước đó (`Đồng Khởi 220 tr`, ngân hàng `32/32` khi có 3 nhà) là do **dữ liệu mock gán tay** trong script chụp ảnh; luật trong `src/data/` (`N8`: `45, 200, 550, 1300, 1600, 1900`) và `src/core/` (`build_house` trừ `bank.houses`) hoàn toàn đúng.
   - Đã chơi ván thật trên trình duyệt (`seed: 95`, 4 người chơi thật) qua đủ 7 luồng: **Đấu giá** (`Cô Sáu` thắng `Nhà Bè` `45 tr`, `1455 tr`), **Đổi đất** (`Minh` trả `120 tr` lấy `Nhà Bè`, `1220 tr` / `1575 tr`), **Xây 3 nhà** (`31 -> 30 -> 29/32`), **Bán 1 nhà** (`30/32`, `+25 tr`), **Thế chấp / Chuộc** (`+150` / `-165 tr`), **Xây cao ốc** (`28/32 nhà, 11/12 cao ốc`), **Trả nợ** (`Phí gửi xe 200 tr`, thế chấp `#34` trong hộp thoại nợ → còn `80 tr`), **Phá sản** (`Anh Bảy` dừng `Nhà Bè` 4 nhà thuê `280 tr`, chuyển `+262 tr` và 2 ô đất sang `Minh`, `68 -> 330 tr`, `Anh Bảy` phá sản, sang Lượt 25 sạch sẽ, **0 lỗi console/runtime**).
   - Trong lúc chơi thật đã phát hiện & sửa 2 lỗi thật ở `src/ui/hud.ts` (ghi ở mục Lỗi đã sửa). Không sửa `src/core/`, `src/ai/`, `src/data/`.
-  - Đang chờ người dùng duyệt bảng kỹ năng nhân vật cho Giai đoạn 5 (chưa viết code).
+- **Đã hoàn tất và duyệt Đợt 5A — Kỹ năng nhân vật (đã commit và push; chưa làm Đợt 5B):**
+  - Thêm dữ liệu cân bằng `src/data/skills.ts` (`SKILL_RULES`, `CHARACTER_SKILLS`) và xuất qua `src/data/index.ts`.
+  - Thêm `src/core/skills.ts` và tích hợp `skillsEnabled` (mặc định `false` để tắt kỹ năng chạy y như trước) vào `src/core/{types,helpers,board,rent,rules,index}.ts`:
+    - **Minh Sài Gòn:** bị động `Săn hẻm sớm` (qua Xuất phát nhận phiếu giảm 15%, tối đa 45 tr, hết hạn cuối vòng kế tiếp — hiện rõ trên thẻ); chủ động `Bắt xe buýt nhanh` (hồi 8 vòng).
+    - **Cô Sáu Đất Vàng:** bị động `Mát tay gom lô` (+10% tiền thuê nhóm màu đủ); chủ động `Chốt deal giá hời` (giảm 25%, tối đa 80 tr ở `buy_decision`, hồi 8 vòng).
+    - **Chú Tư Tính Toán:** bị động `Cân đối sổ sách` (miễn lãi 10% chuộc đất thế chấp, giảm 15% thuế, giảm 10% tiền thuê bến/ga/sân bay & tiện ích); chủ động `Kiểm toán thu hồi` (+30 tr mỗi ô bến/tiện ích, tối thiểu 60, tối đa 180, hồi 8 vòng).
+    - **Anh Bảy Liều:** bị động `Đội thợ quen` (giảm 10% giá xây, bán nhà vẫn hoàn 50% giá gốc chuẩn); chủ động `Tất tay một phen` (thoát kẹt miễn phí hoặc +1 lượt đổ thưởng, hồi 8 vòng).
+  - AI biết dùng kỹ năng chủ động trong `src/ai/{engine,valuation,dialogue}.ts` và câu thoại trong `src/data/aiProfiles.ts` (mức Khó dùng đúng lúc hơn, không gian lận).
+  - Giao diện: công tắc `#setup-skills-toggle` + mô tả kỹ năng ở màn chọn nhân vật; badge hồi chiêu & phiếu giảm giá hết hạn trên thẻ người chơi; nút kích hoạt kỹ năng ở bảng hành động; cập nhật giá giảm ngay trên nút Mua / Xây / Chuộc (`src/ui/{hud,dialogModels,styles}.ts`, `src/game/{controller,BoardScene}.ts`).
+  - **Mô phỏng cân bằng 1.000 ván đủ 4 nhân vật (`tests/skillBalanceSimulation.test.ts`, xoay ghế & tính cách đều, 0 lần chỉnh cân bằng):** hoàn tất 946, hòa 54, lỗi 0, TB 84,31 vòng (ván kết thúc 60,59); ghế [0..3]: `[262,253,218,213]`:
+    - Minh Sài Gòn: `216/946` (**22,83%**) | dùng chủ động 2.365 lần
+    - Cô Sáu Đất Vàng: `241/946` (**25,48%**) | dùng chủ động 1.689 lần
+    - Chú Tư Tính Toán: `231/946` (**24,42%**) | dùng chủ động 4.143 lần
+    - Anh Bảy Liều: `258/946` (**27,27%**) | dùng chủ động 1.530 lần
+  - Đã kiểm tra: `npm run build` đạt, `18/18` file test (`84/84` test) đạt, chụp 4 ảnh ván thật `1920×1080` (0 lỗi console/runtime). Đã được duyệt, commit và push. Chưa làm Đợt 5B.

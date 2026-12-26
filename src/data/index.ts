@@ -13,6 +13,13 @@ export { CHANCE_CARDS, type CardConfig, type CardEffect, type DeckType } from '.
 export { FATE_CARDS } from './fateCards';
 export { DEFAULT_CHARACTERS, BOARD_PALETTE, type CharacterConfig } from './characters';
 export {
+  CHARACTER_SKILLS,
+  SKILL_CHARACTER_IDS,
+  SKILL_RULES,
+  type CharacterSkillId,
+  type CharacterSkillData,
+} from './skills';
+export {
   AI_PROFILES,
   AI_DIFFICULTIES,
   AI_PERSONALITY_IDS,

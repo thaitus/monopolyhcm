@@ -77,6 +77,8 @@ export function detectDialogueTrigger(
       return 'trade_accept';
     case 'reject_trade':
       return 'trade_reject';
+    case 'use_active_skill':
+      return 'skill';
     case 'declare_bankruptcy':
       return 'bankrupt';
     case 'roll_dice': {

@@ -19,6 +19,7 @@ export type AiDialogueTrigger =
   | 'trade_propose'
   | 'trade_accept'
   | 'trade_reject'
+  | 'skill'
   | 'bankrupt'
   | 'win';
 
@@ -321,6 +322,9 @@ export const AI_DIALOGUES: Record<AiPersonalityId, Record<AiDialogueTrigger, rea
     trade_reject: [
       { text: 'Giá này hông tới đâu cưng ơi, Cô Sáu hông bán rẻ đâu!', expression: 'smug' },
     ],
+    skill: [
+      { text: 'Chiêu chốt deal ra tay! Giảm giá ngon ơ!', expression: 'excited' },
+    ],
     bankrupt: [
       { text: 'Ui da, hết vốn rồi... Cô Sáu xin rút lui nha mấy đứa!', expression: 'worried' },
     ],
@@ -382,6 +386,9 @@ export const AI_DIALOGUES: Record<AiPersonalityId, Record<AiDialogueTrigger, rea
     trade_reject: [
       { text: 'Lỗ ròng rồi, Chú Tư không ký đâu.', expression: 'angry' },
     ],
+    skill: [
+      { text: 'Kiểm toán đúng kỳ, tiền cổ tức về đều!', expression: 'happy' },
+    ],
     bankrupt: [
       { text: 'Sai số lớn quá... lần sau Chú Tư sẽ tính kỹ hơn.', expression: 'worried' },
     ],
@@ -442,6 +449,9 @@ export const AI_DIALOGUES: Record<AiPersonalityId, Record<AiDialogueTrigger, rea
     ],
     trade_reject: [
       { text: 'Kèo này hông đủ phê, Anh Bảy xin kiếu nha!', expression: 'angry' },
+    ],
+    skill: [
+      { text: 'Tất tay luôn! Tới công chuyện với Anh Bảy!', expression: 'excited' },
     ],
     bankrupt: [
       { text: 'Cháy túi thật rồi! Hẹn kèo sau phục thù nha!', expression: 'worried' },

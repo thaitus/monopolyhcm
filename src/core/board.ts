@@ -8,6 +8,7 @@ import {
   type UtilityTileConfig,
 } from '../data';
 import { roundMoney } from './money';
+import { getEffectiveBuildCost, getEffectiveUnmortgageCost } from './skills';
 import type { GameState, PropertyState } from './types';
 
 export type PurchasableTileConfig = PropertyTileConfig | StationTileConfig | UtilityTileConfig;
@@ -166,8 +167,9 @@ export function canBuildOnTile(
       return { ok: false, error: 'Ngân hàng đã hết cao ốc (tối đa 12 cao ốc).' };
     }
   }
-  if (player.cash < tile.housePrice) {
-    return { ok: false, error: `Không đủ ${tile.housePrice} triệu để xây.` };
+  const buildCost = getEffectiveBuildCost(state, playerId, tileIndex);
+  if (player.cash < buildCost) {
+    return { ok: false, error: `Không đủ ${buildCost} triệu để xây.` };
   }
   return { ok: true };
 }
@@ -245,7 +247,7 @@ export function canUnmortgageTile(
   if (!prop.mortgaged) {
     return { ok: false, error: 'Ô đất này chưa thế chấp.' };
   }
-  const cost = getUnmortgageCost(tileIndex);
+  const cost = getEffectiveUnmortgageCost(state, playerId, tileIndex);
   if (player.cash < cost) {
     return { ok: false, error: `Cần ${cost} triệu để chuộc lại ô đất này.` };
   }

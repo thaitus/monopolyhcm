@@ -1,6 +1,7 @@
 import {
   AI_DIFFICULTIES,
   BOARD_TILES,
+  CHARACTER_SKILLS,
   DEFAULT_CHARACTERS,
   GAME_RULES,
   PROPERTY_GROUPS,
@@ -8,6 +9,7 @@ import {
   type AiExpression,
   type AiPersonalityId,
   type CharacterConfig,
+  type CharacterSkillId,
   type TileConfig,
 } from '../data';
 import {
@@ -17,13 +19,18 @@ import {
   canSellBuildingOnTile,
   canUnmortgageTile,
   getCardById,
+  getChuTuActiveSkillCash,
   getDecisionPlayerId,
+  getEffectiveBuildCost,
+  getEffectivePurchasePrice,
+  getEffectiveUnmortgageCost,
   getMortgageValue,
   getSellBuildingRefund,
+  getSkillCooldownRemaining,
   getTile,
-  getUnmortgageCost,
   isPropertyTile,
   isPurchasableTile,
+  validateUseActiveSkill,
   type GameAction,
   type GameLogEntry,
   type GameState,
@@ -55,6 +62,7 @@ export interface StartGamePayload {
   names: string[];
   seed: number;
   slots: AiSlotConfig[];
+  skillsEnabled: boolean;
 }
 
 export interface HudCallbacks {
@@ -190,7 +198,9 @@ export class HudOverlay {
     const defaultPersonalities: AiPersonalityId[] = ['co_sau', 'co_sau', 'chu_tu', 'anh_bay'];
     const cardsHtml = this.characters
       .map(
-        (ch, idx) => `
+        (ch, idx) => {
+          const sk = CHARACTER_SKILLS[ch.id as CharacterSkillId];
+          return `
           <div class="setup-player">
             <img src="${this.avatarUris[idx]}" alt="${escapeHtml(ch.defaultName)}" style="background:${ch.accentColor};" />
             <div class="setup-input-group">
@@ -213,9 +223,11 @@ export class HudOverlay {
                   <option value="hard">Khó</option>
                 </select>
               </div>
+              ${sk ? `<div class="setup-skill-hint"><strong>${escapeHtml(sk.passiveName)}:</strong> ${escapeHtml(sk.passiveDescription)}<br/><strong>${escapeHtml(sk.activeName)}:</strong> ${escapeHtml(sk.activeDescription)}</div>` : ''}
             </div>
           </div>
-        `,
+        `;
+        },
       )
       .join('');
 
@@ -227,6 +239,13 @@ export class HudOverlay {
 
           <div class="setup-grid">
             ${cardsHtml}
+          </div>
+
+          <div class="setup-row">
+            <label class="setup-toggle-label" for="setup-skills-toggle">
+              <input id="setup-skills-toggle" type="checkbox" checked />
+              <span>⚡ Bật kỹ năng nhân vật (bị động + chủ động hồi 8 vòng)</span>
+            </label>
           </div>
 
           <div class="setup-row">
@@ -274,11 +293,13 @@ export class HudOverlay {
       });
       const parsedSeed = Number(seedInput.value);
       const seed = Number.isFinite(parsedSeed) ? Math.floor(Math.abs(parsedSeed)) : defaultSeed;
+      const skillsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-skills-toggle');
+      const skillsEnabled = skillsToggle ? skillsToggle.checked : true;
       this.setupOpen = false;
       this.modalRenderSignature = '';
       this.modalHost.innerHTML = '';
       this.lastLogLength = 0;
-      this.callbacks.onStartGame({ names, seed, slots });
+      this.callbacks.onStartGame({ names, seed, slots, skillsEnabled });
     });
   }
 
@@ -413,6 +434,37 @@ export class HudOverlay {
       );
     }
 
+    let skillStripHtml = '';
+    if (state.skillsEnabled && player.skillId && !player.bankrupt) {
+      const sk = CHARACTER_SKILLS[player.skillId];
+      const cooldown = getSkillCooldownRemaining(state, player);
+      const cooldownBadge =
+        cooldown === 0
+          ? `<span class="skill-pill skill-ready" title="${escapeHtml(sk.activeDescription)}">⚡ ${escapeHtml(sk.activeName)}: Sẵn sàng</span>`
+          : `<span class="skill-pill skill-cd" title="${escapeHtml(sk.activeDescription)}">⏳ ${escapeHtml(sk.activeName)}: còn ${cooldown} vòng</span>`;
+      const extraBadges: string[] = [];
+      if (player.skillId === 'player_main' && player.buyDiscountExpiresRound !== null && state.round <= player.buyDiscountExpiresRound) {
+        extraBadges.push(
+          `<span class="skill-pill skill-voucher">🏷️ Giảm 15% (≤45 tr) • hết Vòng ${player.buyDiscountExpiresRound}</span>`,
+        );
+      }
+      if (player.activeBuyDiscount) {
+        const discountTile = getTile(player.activeBuyDiscount.tileIndex);
+        extraBadges.push(
+          `<span class="skill-pill skill-voucher">🏷️ Giảm 25% (≤80 tr) • ${escapeHtml(discountTile.name)}</span>`,
+        );
+      }
+      if (player.bonusRollQueued) {
+        extraBadges.push('<span class="skill-pill skill-voucher">🎲 +1 lượt đổ thưởng</span>');
+      }
+      skillStripHtml = `
+        <div class="player-skill-strip" title="Bị động ${escapeHtml(sk.passiveName)}: ${escapeHtml(sk.passiveDescription)}">
+          ${cooldownBadge}
+          ${extraBadges.join('')}
+        </div>
+      `;
+    }
+
     const chipsHtml =
       ownedTiles.length === 0
         ? '<span class="prop-empty">Chưa sở hữu bất động sản nào</span>'
@@ -471,6 +523,7 @@ export class HudOverlay {
           <span>📍 ${escapeHtml(tile.name)}</span>
           <span style="color:#64748b;">Ô #${tile.index}</span>
         </div>
+        ${skillStripHtml}
 
         <div class="prop-chips">${chipsHtml}</div>
       </div>
@@ -503,6 +556,8 @@ export class HudOverlay {
         return msg.includes('trả ') ? 'expense' : 'neutral';
       case 'auction':
         return msg.includes('thắng đấu giá') ? 'expense' : 'neutral';
+      case 'skill':
+        return msg.includes('nhận ') && msg.includes('triệu') ? 'income' : 'neutral';
       default:
         return 'neutral';
     }
@@ -605,9 +660,27 @@ export class HudOverlay {
     const disabledAttr = busy ? 'disabled' : '';
     let html = '';
 
+    const buildSkillButtonHtml = (): string => {
+      if (!state.skillsEnabled || !player.skillId || !validateUseActiveSkill(state, player.id).ok) {
+        return '';
+      }
+      let label = `⚡ ${CHARACTER_SKILLS[player.skillId].activeName}`;
+      if (player.skillId === 'player_main') {
+        label = '🚌 Bắt xe buýt nhanh';
+      } else if (player.skillId === 'co_sau') {
+        label = '🏷️ Chốt deal giá hời (-25%)';
+      } else if (player.skillId === 'chu_tu') {
+        label = `📊 Kiểm toán thu hồi (+${getChuTuActiveSkillCash(state, player.id)} tr)`;
+      } else if (player.skillId === 'anh_bay') {
+        label = player.inJail ? '🔥 Tất tay: Thoát kẹt miễn phí' : '🔥 Tất tay: +1 lượt đổ thưởng';
+      }
+      return `<button class="btn btn-skill" data-act="use_active_skill" ${disabledAttr}>${escapeHtml(label)}</button>`;
+    };
+
     if (state.phase === 'pre_roll') {
       const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== player.id);
       html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>🎲 Đổ xúc xắc</button>`;
+      html += buildSkillButtonHtml();
       if (player.inJail) {
         html += `<button class="btn btn-warning" data-act="pay_jail_bail" ${disabledAttr} ${player.cash < GAME_RULES.jailBail ? 'disabled' : ''}>💸 Trả ${GAME_RULES.jailBail} tr thoát kẹt</button>`;
         if (player.jailFreeCards.length > 0) {
@@ -623,20 +696,24 @@ export class HudOverlay {
     } else if (state.phase === 'buy_decision' && state.pendingBuyTileIndex !== null) {
       const tile = getTile(state.pendingBuyTileIndex);
       if (isPurchasableTile(tile)) {
-        const canBuy = player.cash >= tile.price;
-        html += `<button class="btn btn-success btn-lg" data-act="buy_property" ${disabledAttr} ${!canBuy ? 'disabled' : ''}>🏠 Mua ${escapeHtml(tile.name)} (${tile.price} tr)</button>`;
+        const priceInfo = getEffectivePurchasePrice(state, player.id, tile.index);
+        const canBuy = player.cash >= priceInfo.finalPrice;
+        html += buildSkillButtonHtml();
+        const discountTag = priceInfo.discount > 0 ? ` • giảm ${priceInfo.discount} tr` : '';
+        html += `<button class="btn btn-success btn-lg" data-act="buy_property" ${disabledAttr} ${!canBuy ? 'disabled' : ''}>🏠 Mua ${escapeHtml(tile.name)} (${priceInfo.finalPrice} tr${discountTag})</button>`;
         html += canBuy
-          ? `<div class="action-subnote">Được: sở hữu ô ${escapeHtml(tile.name)}. Mất: ${tile.price} tr (còn ${formatMoney(player.cash - tile.price)}).</div>`
-          : `<div class="action-subnote">Không đủ tiền mua (thiếu ${formatMoney(tile.price - player.cash)}). Bấm Bỏ qua để đấu giá.</div>`;
+          ? `<div class="action-subnote">Được: sở hữu ô ${escapeHtml(tile.name)}. Mất: ${priceInfo.finalPrice} tr${priceInfo.discount > 0 ? ` (gốc ${priceInfo.basePrice} tr, giảm ${priceInfo.discount} tr)` : ''} (còn ${formatMoney(player.cash - priceInfo.finalPrice)}).</div>`
+          : `<div class="action-subnote">Không đủ tiền mua (thiếu ${formatMoney(priceInfo.finalPrice - player.cash)}). Bấm Bỏ qua để đấu giá.</div>`;
         html += `<button class="btn btn-warning" data-act="decline_property" ${disabledAttr}>🔨 Bỏ qua (Đấu giá)</button>`;
       }
     } else if (state.phase === 'post_roll') {
       const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== player.id);
       if (state.extraRollEarned) {
-        html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>🎲 Đổ tiếp (Ra đôi!)</button>`;
+        html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>🎲 Đổ tiếp (Lượt thưởng!)</button>`;
       } else {
         html += `<button class="btn btn-success btn-lg" data-act="end_turn" ${disabledAttr}>➡️ Kết thúc lượt</button>`;
       }
+      html += buildSkillButtonHtml();
       html += `
         <div class="action-secondary-row">
           <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>🤝 Đổi đất</button>
@@ -679,6 +756,7 @@ export class HudOverlay {
           act === 'decline_property' ||
           act === 'accept_trade' ||
           act === 'reject_trade' ||
+          act === 'use_active_skill' ||
           act === 'end_turn'
         ) {
           this.callbacks.onAction(player.id, { type: act });
@@ -805,11 +883,16 @@ export class HudOverlay {
       if (isPropertyTile(tile)) {
         const buildCheck = canBuildOnTile(state, decisionPlayerId, tile.index);
         if (buildCheck.ok) {
+          const buildCost = getEffectiveBuildCost(state, decisionPlayerId, tile.index);
           const label = prop.houses >= GAME_RULES.maxHousesPerProperty ? 'Nâng cao ốc' : 'Xây +1 nhà';
           btns.push(
-            `<button class="btn btn-success btn-sm" data-tile-act="build_house">${label} (-${tile.housePrice} tr)</button>`,
+            `<button class="btn btn-success btn-sm" data-tile-act="build_house">${label} (-${buildCost} tr)</button>`,
           );
-          hints.push(`Xây: mất ${tile.housePrice} tr, tăng tiền thuê.`);
+          hints.push(
+            buildCost < tile.housePrice
+              ? `Xây: mất ${buildCost} tr (giảm ${tile.housePrice - buildCost} tr nhờ kỹ năng), tăng tiền thuê.`
+              : `Xây: mất ${buildCost} tr, tăng tiền thuê.`,
+          );
         }
         const sellCheck = canSellBuildingOnTile(state, decisionPlayerId, tile.index);
         if (sellCheck.ok) {
@@ -822,18 +905,22 @@ export class HudOverlay {
       }
       if (!prop.mortgaged && canMortgageTile(state, decisionPlayerId, tile.index).ok) {
         const mv = getMortgageValue(tile.index);
-        const uv = getUnmortgageCost(tile.index);
+        const uv = getEffectiveUnmortgageCost(state, decisionPlayerId, tile.index);
         btns.push(
           `<button class="btn btn-danger btn-sm" data-tile-act="mortgage_property">Thế chấp (+${mv} tr)</button>`,
         );
         hints.push(`Thế chấp: nhận +${mv} tr, mất quyền thu thuê (chuộc lại -${uv} tr).`);
       }
       if (prop.mortgaged && canUnmortgageTile(state, decisionPlayerId, tile.index).ok) {
-        const uv = getUnmortgageCost(tile.index);
+        const uv = getEffectiveUnmortgageCost(state, decisionPlayerId, tile.index);
         btns.push(
           `<button class="btn btn-primary btn-sm" data-tile-act="unmortgage_property">Chuộc lại (-${uv} tr)</button>`,
         );
-        hints.push(`Chuộc lại: mất -${uv} tr, mở lại thu tiền thuê.`);
+        hints.push(
+          uv === getMortgageValue(tile.index)
+            ? `Chuộc lại: mất -${uv} tr (miễn lãi 10% nhờ kỹ năng), mở lại thu tiền thuê.`
+            : `Chuộc lại: mất -${uv} tr, mở lại thu tiền thuê.`,
+        );
       }
       if (btns.length > 0) {
         manageHtml = `
@@ -1691,7 +1778,9 @@ export class HudOverlay {
                 );
                 impactNotes.push(
                   r.canUnmortgage
-                    ? `Chuộc: mất -${r.unmortgageCost} tr (gồm lãi 10%), mở lại thu thuê.`
+                    ? r.unmortgageCost === r.mortgageValue
+                      ? `Chuộc: mất -${r.unmortgageCost} tr (miễn lãi 10%), mở lại thu thuê.`
+                      : `Chuộc: mất -${r.unmortgageCost} tr (gồm lãi 10%), mở lại thu thuê.`
                     : r.unmortgageDisabledReason ?? '',
                 );
               } else {

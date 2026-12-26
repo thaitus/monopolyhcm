@@ -2,8 +2,11 @@ import {
   AI_PERSONALITY_IDS,
   AI_PROFILES,
   AI_TUNING,
+  CHARACTER_SKILLS,
+  SKILL_CHARACTER_IDS,
   type AiDifficulty,
   type AiPersonalityId,
+  type CharacterSkillId,
 } from '../data';
 import {
   applyAction,
@@ -374,3 +377,158 @@ export function simulateDifficultyMatchup(
     lowWinsByPersonality,
   };
 }
+
+export interface SkillBalanceOptions {
+  games?: number;
+  baseSeed?: number;
+  difficulty?: AiDifficulty;
+  maxRounds?: number;
+  maxStepsPerGame?: number;
+  /** Nếu truyền true sẽ gắn tính cách gốc cố định cho từng nhân vật (Minh dùng xoay vòng). */
+  canonicalPersonalities?: boolean;
+}
+
+export interface SkillCharacterStats {
+  skillId: CharacterSkillId;
+  characterName: string;
+  wins: number;
+  winShare: number;
+  activeSkillUses: number;
+}
+
+export interface SkillBalanceResult {
+  totalGames: number;
+  finishedGames: number;
+  drawGames: number;
+  errorGames: number;
+  averageRounds: number;
+  averageRoundsFinishedOnly: number;
+  bySkill: Record<CharacterSkillId, SkillCharacterStats>;
+  winsBySeat: number[];
+}
+
+/**
+ * Mô phỏng 1.000 ván đủ 4 nhân vật với kỹ năng bật (`skillsEnabled: true`).
+ * Xoay đều chỗ ngồi [0..3] và (mặc định) xoay đều tính cách AI để đo cân bằng kỹ năng thuần.
+ */
+export function simulateSkillBalance(options: SkillBalanceOptions = {}): SkillBalanceResult {
+  const totalGames = options.games ?? 1000;
+  const baseSeed = options.baseSeed ?? 20260501;
+  const difficulty: AiDifficulty = options.difficulty ?? 'normal';
+  const maxRounds = options.maxRounds ?? AI_TUNING.simulationMaxRounds;
+  const maxStepsPerGame = options.maxStepsPerGame ?? AI_TUNING.simulationMaxStepsPerGame;
+
+  const wins: Record<CharacterSkillId, number> = {
+    player_main: 0,
+    co_sau: 0,
+    chu_tu: 0,
+    anh_bay: 0,
+  };
+  const uses: Record<CharacterSkillId, number> = {
+    player_main: 0,
+    co_sau: 0,
+    chu_tu: 0,
+    anh_bay: 0,
+  };
+  const winsBySeat = [0, 0, 0, 0];
+
+  let finishedGames = 0;
+  let drawGames = 0;
+  let errorGames = 0;
+  let sumRoundsAll = 0;
+  let sumRoundsFinished = 0;
+
+  for (let gameIdx = 0; gameIdx < totalGames; gameIdx += 1) {
+    const seatShift = gameIdx % 4;
+    const skillLineup: CharacterSkillId[] = [0, 1, 2, 3].map(
+      (seat) => SKILL_CHARACTER_IDS[(seat + seatShift) % 4],
+    );
+
+    const pShift = Math.floor(gameIdx / 4) % AI_PERSONALITY_IDS.length;
+    const agents: AiAgentConfig[] = skillLineup.map((skillId, seat) => {
+      if (options.canonicalPersonalities) {
+        if (skillId === 'co_sau') return { personality: 'co_sau', difficulty };
+        if (skillId === 'chu_tu') return { personality: 'chu_tu', difficulty };
+        if (skillId === 'anh_bay') return { personality: 'anh_bay', difficulty };
+      }
+      const pIdx = (seat + pShift) % AI_PERSONALITY_IDS.length;
+      return { personality: AI_PERSONALITY_IDS[pIdx], difficulty };
+    });
+
+    let state = createGame({
+      seed: baseSeed + gameIdx * 103,
+      skillsEnabled: true,
+      players: skillLineup.map((skillId) => ({
+        name: CHARACTER_SKILLS[skillId].characterName,
+        skillId,
+      })),
+    });
+
+    const memories: (AiTurnMemory | undefined)[] = [undefined, undefined, undefined, undefined];
+    let aiRng = createRngState(baseSeed + 888888 + gameIdx * 149);
+    let steps = 0;
+    let gameErrored = false;
+
+    while (state.phase !== 'game_over' && state.round <= maxRounds && steps < maxStepsPerGame) {
+      const decisionId = getDecisionPlayerId(state);
+      if (decisionId === null) {
+        gameErrored = true;
+        break;
+      }
+
+      const decision = chooseAiAction(state, decisionId, agents[decisionId], aiRng, memories[decisionId]);
+      aiRng = decision.rng;
+      memories[decisionId] = decision.memory;
+
+      if (decision.action.type === 'use_active_skill') {
+        uses[skillLineup[decisionId]] += 1;
+      }
+
+      const applied = applyAction(state, decisionId, decision.action);
+      if (!applied.ok) {
+        gameErrored = true;
+        break;
+      }
+      state = applied.state;
+      steps += 1;
+    }
+
+    const roundsPlayed = Math.min(state.round, maxRounds);
+    sumRoundsAll += roundsPlayed;
+
+    if (gameErrored || steps >= maxStepsPerGame) {
+      errorGames += 1;
+    } else if (state.phase === 'game_over' && state.winnerId !== null) {
+      finishedGames += 1;
+      sumRoundsFinished += roundsPlayed;
+      const winSkill = skillLineup[state.winnerId];
+      wins[winSkill] += 1;
+      winsBySeat[state.winnerId] = (winsBySeat[state.winnerId] ?? 0) + 1;
+    } else {
+      drawGames += 1;
+    }
+  }
+
+  const bySkill = {} as Record<CharacterSkillId, SkillCharacterStats>;
+  for (const id of SKILL_CHARACTER_IDS) {
+    bySkill[id] = {
+      skillId: id,
+      characterName: CHARACTER_SKILLS[id].characterName,
+      wins: wins[id],
+      winShare: finishedGames > 0 ? wins[id] / finishedGames : 0,
+      activeSkillUses: uses[id],
+    };
+  }
+
+  return {
+    totalGames,
+    finishedGames,
+    drawGames,
+    errorGames,
+    averageRounds: totalGames > 0 ? sumRoundsAll / totalGames : 0,
+    averageRoundsFinishedOnly: finishedGames > 0 ? sumRoundsFinished / finishedGames : 0,
+    bySkill,
+    winsBySeat,
+  };
+}
+

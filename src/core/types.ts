@@ -1,4 +1,4 @@
-import type { DeckType } from '../data';
+import type { CharacterSkillId, DeckType } from '../data';
 import type { RngState } from './rng';
 
 export type TurnPhase =
@@ -9,6 +9,13 @@ export type TurnPhase =
   | 'post_roll'
   | 'trade_response'
   | 'game_over';
+
+export interface ActiveBuyDiscount {
+  tileIndex: number;
+  discountRate: number;
+  maxDiscount: number;
+  label: string;
+}
 
 export interface PlayerState {
   id: number;
@@ -21,6 +28,11 @@ export interface PlayerState {
   jailFreeCards: DeckType[];
   bankrupt: boolean;
   bankruptTo: number | null;
+  skillId: CharacterSkillId | null;
+  skillCooldownReadyRound: number;
+  buyDiscountExpiresRound: number | null;
+  activeBuyDiscount: ActiveBuyDiscount | null;
+  bonusRollQueued: boolean;
 }
 
 export interface PropertyState {
@@ -97,6 +109,7 @@ export type GameLogType =
   | 'trade'
   | 'debt'
   | 'bankruptcy'
+  | 'skill'
   | 'game_over';
 
 export interface GameLogEntry {
@@ -131,6 +144,7 @@ export interface GameState {
   pendingForcedJailMove: PendingForcedJailMove | null;
   pendingTrade: PendingTradeState | null;
   lastDrawnCardId: string | null;
+  skillsEnabled: boolean;
   winnerId: number | null;
   log: GameLogEntry[];
 }
@@ -152,6 +166,7 @@ export type GameAction =
   | { type: 'reject_trade' }
   | { type: 'pay_debt' }
   | { type: 'declare_bankruptcy' }
+  | { type: 'use_active_skill' }
   | { type: 'end_turn' };
 
 export type ActionResult =
@@ -160,9 +175,11 @@ export type ActionResult =
 
 export interface CreatePlayerInput {
   name: string;
+  skillId?: CharacterSkillId | null;
 }
 
 export interface CreateGameOptions {
   seed: number;
   players: CreatePlayerInput[];
+  skillsEnabled?: boolean;
 }

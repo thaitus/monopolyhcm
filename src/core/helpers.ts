@@ -13,6 +13,7 @@ export function cloneState(state: GameState): GameState {
     players: state.players.map((p) => ({
       ...p,
       jailFreeCards: p.jailFreeCards.slice(),
+      activeBuyDiscount: p.activeBuyDiscount ? { ...p.activeBuyDiscount } : null,
     })),
     properties,
     bank: { ...state.bank },
@@ -121,6 +122,12 @@ export function advanceTurnToNextAlivePlayer(state: GameState): void {
     return;
   }
 
+  const outgoing = state.players[state.activePlayerIndex];
+  if (outgoing) {
+    outgoing.bonusRollQueued = false;
+    outgoing.activeBuyDiscount = null;
+  }
+
   const startIndex = state.activePlayerIndex;
   let nextIndex = startIndex;
   do {
@@ -129,6 +136,18 @@ export function advanceTurnToNextAlivePlayer(state: GameState): void {
       state.round += 1;
     }
   } while (state.players[nextIndex].bankrupt);
+
+  const nextPlayer = state.players[nextIndex];
+  if (
+    nextPlayer &&
+    nextPlayer.buyDiscountExpiresRound !== null &&
+    state.round > nextPlayer.buyDiscountExpiresRound
+  ) {
+    nextPlayer.buyDiscountExpiresRound = null;
+    addLog(state, 'skill', `Phiếu giảm giá mua đất của ${nextPlayer.name} đã hết hạn.`, {
+      actorId: nextPlayer.id,
+    });
+  }
 
   state.activePlayerIndex = nextIndex;
   state.turn += 1;

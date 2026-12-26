@@ -367,6 +367,28 @@ export class BoardScene extends Phaser.Scene {
     }
   }
 
+  async animateMoveOnly(
+    prevState: GameState,
+    nextState: GameState,
+    movedPlayerId: number,
+  ): Promise<void> {
+    this.lastState = nextState;
+    const fromPos = prevState.players[movedPlayerId]?.position ?? 0;
+    const toPos = nextState.players[movedPlayerId]?.position ?? 0;
+    const sentToJail =
+      !prevState.players[movedPlayerId]?.inJail && nextState.players[movedPlayerId]?.inJail;
+
+    if (fromPos !== toPos && this.texturesReady) {
+      await this.animatePlayerMove(movedPlayerId, fromPos, toPos, sentToJail);
+    }
+
+    this.redrawPropertyOverlays(nextState);
+    this.redrawHighlights();
+    if (this.texturesReady) {
+      this.placeAllTokens(nextState);
+    }
+  }
+
   private drawBackdrop(): void {
     const bg = this.add.graphics();
     bg.fillStyle(Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.skyTop).color, 1);

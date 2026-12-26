@@ -7,5 +7,6 @@ export * from './cards';
 export * from './auction';
 export * from './trade';
 export * from './bankruptcy';
+export * from './skills';
 export * from './helpers';
 export * from './rules';

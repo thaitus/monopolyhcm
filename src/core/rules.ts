@@ -1,5 +1,6 @@
 import {
   BOARD_TILES,
+  CHARACTER_SKILLS,
   GAME_RULES,
   type DeckType,
   type PropertyTileConfig,
@@ -55,6 +56,15 @@ import {
   applyRejectTrade,
   validateTradeOffer,
 } from './trade';
+import {
+  getChuTuActiveSkillCash,
+  getEffectiveBuildCost,
+  getEffectivePurchasePrice,
+  getEffectiveTaxAmount,
+  getEffectiveUnmortgageCost,
+  startSkillCooldown,
+  validateUseActiveSkill,
+} from './skills';
 import type {
   ActionResult,
   CreateGameOptions,
@@ -110,6 +120,11 @@ export function createGame(options: CreateGameOptions): GameState {
       jailFreeCards: [],
       bankrupt: false,
       bankruptTo: null,
+      skillId: options.skillsEnabled ? (p.skillId ?? null) : null,
+      skillCooldownReadyRound: 1,
+      buyDiscountExpiresRound: null,
+      activeBuyDiscount: null,
+      bonusRollQueued: false,
     })),
     properties,
     bank: {
@@ -126,6 +141,7 @@ export function createGame(options: CreateGameOptions): GameState {
     pendingForcedJailMove: null,
     pendingTrade: null,
     lastDrawnCardId: null,
+    skillsEnabled: Boolean(options.skillsEnabled),
     winnerId: null,
     log: [],
   };
@@ -154,6 +170,27 @@ function sendPlayerToJail(state: GameState, playerId: number, reason: string): v
   });
 }
 
+function awardPassGoBonus(state: GameState, playerId: number): void {
+  const player = getPlayerById(state, playerId)!;
+  player.cash += GAME_RULES.passGoBonus;
+  addLog(
+    state,
+    'move',
+    `${player.name} qua Xuất phát, nhận ${GAME_RULES.passGoBonus} triệu.`,
+    { actorId: playerId, tileIndex: GAME_RULES.goTileIndex, amount: GAME_RULES.passGoBonus },
+  );
+  if (state.skillsEnabled && player.skillId === 'player_main') {
+    const cfg = CHARACTER_SKILLS.player_main;
+    player.buyDiscountExpiresRound = state.round + cfg.voucherDurationRounds;
+    addLog(
+      state,
+      'skill',
+      `${player.name} kích hoạt ${cfg.passiveName}: nhận phiếu giảm 15% (tối đa ${cfg.buyDiscountMax} tr) mua đất trống, hết hạn cuối Vòng ${player.buyDiscountExpiresRound}.`,
+      { actorId: playerId },
+    );
+  }
+}
+
 function movePlayerTo(
   state: GameState,
   playerId: number,
@@ -166,13 +203,7 @@ function movePlayerTo(
   player.position = targetIndex;
 
   if (awardPassGo && wrapped) {
-    player.cash += GAME_RULES.passGoBonus;
-    addLog(
-      state,
-      'move',
-      `${player.name} qua Xuất phát, nhận ${GAME_RULES.passGoBonus} triệu.`,
-      { actorId: playerId, tileIndex: GAME_RULES.goTileIndex, amount: GAME_RULES.passGoBonus },
-    );
+    awardPassGoBonus(state, playerId);
   }
 }
 
@@ -188,13 +219,7 @@ function movePlayerBySteps(
   player.position = targetIndex;
 
   if (wrappedForward) {
-    player.cash += GAME_RULES.passGoBonus;
-    addLog(
-      state,
-      'move',
-      `${player.name} qua Xuất phát, nhận ${GAME_RULES.passGoBonus} triệu.`,
-      { actorId: playerId, tileIndex: GAME_RULES.goTileIndex, amount: GAME_RULES.passGoBonus },
-    );
+    awardPassGoBonus(state, playerId);
   }
 }
 
@@ -228,12 +253,19 @@ function resolveLanding(
   }
 
   if (tile.kind === 'tax') {
-    addLog(state, 'tax', `${player.name} phải nộp ${tile.name}: ${tile.amount} triệu.`, {
-      actorId: playerId,
-      tileIndex: tile.index,
-      amount: tile.amount,
-    });
-    const paid = chargePlayer(state, playerId, tile.amount, null, tile.name, 'post_roll');
+    const taxAmount = getEffectiveTaxAmount(state, playerId, tile.amount);
+    const saved = tile.amount - taxAmount;
+    addLog(
+      state,
+      'tax',
+      `${player.name} phải nộp ${tile.name}: ${taxAmount} triệu${saved > 0 ? ` (đã giảm ${saved} tr nhờ ${CHARACTER_SKILLS.chu_tu.passiveName})` : ''}.`,
+      {
+        actorId: playerId,
+        tileIndex: tile.index,
+        amount: taxAmount,
+      },
+    );
+    const paid = chargePlayer(state, playerId, taxAmount, null, tile.name, 'post_roll');
     if (paid) {
       state.phase = 'post_roll';
     }
@@ -387,7 +419,7 @@ function resolveLanding(
     }
 
     const owner = getPlayerById(state, prop.ownerId)!;
-    const rent = calculateRent(state, tile.index, diceTotal, options);
+    const rent = calculateRent(state, tile.index, diceTotal, { ...options, payerId: playerId });
     if (rent <= 0) {
       state.phase = 'post_roll';
       return;
@@ -484,6 +516,8 @@ function handleRollDice(state: GameState, playerId: number): void {
   }
 
   // Trường hợp bình thường ngoài Trạm kẹt xe
+  const hadBonusRoll = player.bonusRollQueued;
+  player.bonusRollQueued = false;
   if (rolled.isDouble) {
     player.consecutiveDoubles += 1;
     if (player.consecutiveDoubles >= GAME_RULES.consecutiveDoublesToJail) {
@@ -493,7 +527,7 @@ function handleRollDice(state: GameState, playerId: number): void {
     state.extraRollEarned = true;
   } else {
     player.consecutiveDoubles = 0;
-    state.extraRollEarned = false;
+    state.extraRollEarned = hadBonusRoll;
   }
 
   movePlayerBySteps(state, playerId, rolled.total);
@@ -554,8 +588,9 @@ export function validateAction(
       if (!isPurchasableTile(tile)) {
         return { ok: false, error: 'Ô này không thể mua.' };
       }
-      if (player.cash < tile.price) {
-        return { ok: false, error: `Cần ${tile.price} triệu để mua ${tile.name}.` };
+      const priceInfo = getEffectivePurchasePrice(state, playerId, state.pendingBuyTileIndex);
+      if (player.cash < priceInfo.finalPrice) {
+        return { ok: false, error: `Cần ${priceInfo.finalPrice} triệu để mua ${tile.name}.` };
       }
       return { ok: true };
     }
@@ -636,6 +671,8 @@ export function validateAction(
       }
       return { ok: true };
     }
+    case 'use_active_skill':
+      return validateUseActiveSkill(state, playerId);
     case 'end_turn': {
       if (state.phase !== 'post_roll') {
         return { ok: false, error: 'Chưa thể kết thúc lượt lúc này.' };
@@ -696,21 +733,37 @@ export function applyAction(
       const tileIndex = state.pendingBuyTileIndex!;
       const tile = getTile(tileIndex);
       if (isPurchasableTile(tile)) {
-        player.cash -= tile.price;
+        const priceInfo = getEffectivePurchasePrice(state, playerId, tileIndex);
+        player.cash -= priceInfo.finalPrice;
         state.properties[tileIndex].ownerId = playerId;
         state.pendingBuyTileIndex = null;
+        if (priceInfo.source === 'active_skill') {
+          player.activeBuyDiscount = null;
+        } else if (priceInfo.source === 'voucher') {
+          player.buyDiscountExpiresRound = null;
+        }
         state.phase = 'post_roll';
-        addLog(state, 'buy', `${player.name} mua ${tile.name} với giá ${tile.price} triệu.`, {
-          actorId: playerId,
-          tileIndex,
-          amount: tile.price,
-        });
+        const discountNote =
+          priceInfo.discount > 0
+            ? ` (giá gốc ${priceInfo.basePrice} tr, giảm ${priceInfo.discount} tr)`
+            : '';
+        addLog(
+          state,
+          'buy',
+          `${player.name} mua ${tile.name} với giá ${priceInfo.finalPrice} triệu${discountNote}.`,
+          {
+            actorId: playerId,
+            tileIndex,
+            amount: priceInfo.finalPrice,
+          },
+        );
       }
       break;
     }
     case 'decline_property': {
       const tileIndex = state.pendingBuyTileIndex!;
       const tile = getTile(tileIndex);
+      player.activeBuyDiscount = null;
       addLog(state, 'auction', `${player.name} không mua ${tile.name}, chuyển sang đấu giá.`, {
         actorId: playerId,
         tileIndex,
@@ -732,15 +785,17 @@ export function applyAction(
     case 'build_house': {
       const tile = getTile(action.tileIndex) as PropertyTileConfig;
       const prop = state.properties[action.tileIndex];
-      player.cash -= tile.housePrice;
+      const buildCost = getEffectiveBuildCost(state, playerId, action.tileIndex);
+      player.cash -= buildCost;
+      const savedNote = buildCost < tile.housePrice ? ` (giảm ${tile.housePrice - buildCost} tr nhờ ${CHARACTER_SKILLS.anh_bay.passiveName})` : '';
       if (prop.houses < GAME_RULES.maxHousesPerProperty) {
         prop.houses += 1;
         state.bank.houses -= 1;
         addLog(
           state,
           'build',
-          `${player.name} xây nhà thứ ${prop.houses} tại ${tile.name} (-${tile.housePrice} triệu).`,
-          { actorId: playerId, tileIndex: tile.index, amount: tile.housePrice },
+          `${player.name} xây nhà thứ ${prop.houses} tại ${tile.name} (-${buildCost} triệu)${savedNote}.`,
+          { actorId: playerId, tileIndex: tile.index, amount: buildCost },
         );
       } else {
         prop.houses = 0;
@@ -750,8 +805,8 @@ export function applyAction(
         addLog(
           state,
           'build',
-          `${player.name} nâng cấp cao ốc tại ${tile.name} (-${tile.housePrice} triệu).`,
-          { actorId: playerId, tileIndex: tile.index, amount: tile.housePrice },
+          `${player.name} nâng cấp cao ốc tại ${tile.name} (-${buildCost} triệu)${savedNote}.`,
+          { actorId: playerId, tileIndex: tile.index, amount: buildCost },
         );
       }
       break;
@@ -800,10 +855,13 @@ export function applyAction(
     case 'unmortgage_property': {
       const tile = getTile(action.tileIndex);
       const prop = state.properties[action.tileIndex];
-      const cost = getUnmortgageCost(tile.index);
+      const baseCost = getUnmortgageCost(tile.index);
+      const cost = getEffectiveUnmortgageCost(state, playerId, tile.index);
       player.cash -= cost;
       prop.mortgaged = false;
-      addLog(state, 'mortgage', `${player.name} chuộc lại ${tile.name} hết ${cost} triệu.`, {
+      const waivedNote =
+        cost < baseCost ? ` (miễn lãi ${baseCost - cost} tr nhờ ${CHARACTER_SKILLS.chu_tu.passiveName})` : '';
+      addLog(state, 'mortgage', `${player.name} chuộc lại ${tile.name} hết ${cost} triệu${waivedNote}.`, {
         actorId: playerId,
         tileIndex: tile.index,
         amount: cost,
@@ -855,6 +913,76 @@ export function applyAction(
       }
       break;
     }
+    case 'use_active_skill': {
+      startSkillCooldown(state, player);
+      if (player.skillId === 'player_main') {
+        const nearestStation = findNearestTileIndex(
+          player.position,
+          getStationTiles().map((t) => t.index),
+        );
+        state.extraRollEarned = false;
+        state.hasRolled = true;
+        addLog(
+          state,
+          'skill',
+          `${player.name} dùng ${CHARACTER_SKILLS.player_main.activeName}, đi thẳng đến ${getTile(nearestStation).name}.`,
+          { actorId: playerId, tileIndex: nearestStation },
+        );
+        movePlayerTo(state, playerId, nearestStation, true);
+        resolveLanding(state, playerId, 0);
+      } else if (player.skillId === 'co_sau' && state.pendingBuyTileIndex !== null) {
+        const cfg = CHARACTER_SKILLS.co_sau;
+        player.activeBuyDiscount = {
+          tileIndex: state.pendingBuyTileIndex,
+          discountRate: cfg.buyDiscountRate,
+          maxDiscount: cfg.buyDiscountMax,
+          label: cfg.activeName,
+        };
+        addLog(
+          state,
+          'skill',
+          `${player.name} dùng ${cfg.activeName}: giảm 25% (tối đa ${cfg.buyDiscountMax} tr) khi mua ${getTile(state.pendingBuyTileIndex).name}.`,
+          { actorId: playerId, tileIndex: state.pendingBuyTileIndex },
+        );
+      } else if (player.skillId === 'chu_tu') {
+        const bonusCash = getChuTuActiveSkillCash(state, playerId);
+        player.cash += bonusCash;
+        addLog(
+          state,
+          'skill',
+          `${player.name} dùng ${CHARACTER_SKILLS.chu_tu.activeName}, nhận ${bonusCash} triệu.`,
+          { actorId: playerId, amount: bonusCash },
+        );
+      } else if (player.skillId === 'anh_bay') {
+        if (player.inJail) {
+          player.inJail = false;
+          player.jailTurns = 0;
+          addLog(
+            state,
+            'skill',
+            `${player.name} dùng ${CHARACTER_SKILLS.anh_bay.activeName}, thoát Trạm kẹt xe miễn phí.`,
+            { actorId: playerId },
+          );
+        } else if (state.phase === 'post_roll') {
+          state.extraRollEarned = true;
+          addLog(
+            state,
+            'skill',
+            `${player.name} dùng ${CHARACTER_SKILLS.anh_bay.activeName}, nhận thêm 1 lượt đổ xúc xắc!`,
+            { actorId: playerId },
+          );
+        } else {
+          player.bonusRollQueued = true;
+          addLog(
+            state,
+            'skill',
+            `${player.name} dùng ${CHARACTER_SKILLS.anh_bay.activeName}, sẽ được đổ thêm 1 lượt sau lần đổ này!`,
+            { actorId: playerId },
+          );
+        }
+      }
+      break;
+    }
     case 'end_turn': {
       advanceTurnToNextAlivePlayer(state);
       break;
@@ -874,6 +1002,7 @@ export function getAvailableActionTypes(state: GameState): GameAction['type'][] 
 
   if (state.phase === 'pre_roll') {
     actions.push('roll_dice');
+    if (validateUseActiveSkill(state, playerId).ok) actions.push('use_active_skill');
     if (player.inJail && player.cash >= GAME_RULES.jailBail) actions.push('pay_jail_bail');
     if (player.inJail && player.jailFreeCards.length > 0) actions.push('use_jail_card');
     actions.push('build_house', 'sell_building', 'mortgage_property', 'unmortgage_property', 'propose_trade');
@@ -881,10 +1010,12 @@ export function getAvailableActionTypes(state: GameState): GameAction['type'][] 
   }
 
   if (state.phase === 'buy_decision') {
+    if (validateUseActiveSkill(state, playerId).ok) actions.push('use_active_skill');
     const tileIndex = state.pendingBuyTileIndex;
     if (tileIndex !== null) {
       const tile = getTile(tileIndex);
-      if (isPurchasableTile(tile) && player.cash >= tile.price) {
+      const priceInfo = getEffectivePurchasePrice(state, playerId, tileIndex);
+      if (isPurchasableTile(tile) && player.cash >= priceInfo.finalPrice) {
         actions.push('buy_property');
       }
     }
@@ -915,6 +1046,7 @@ export function getAvailableActionTypes(state: GameState): GameAction['type'][] 
     } else {
       actions.push('end_turn');
     }
+    if (validateUseActiveSkill(state, playerId).ok) actions.push('use_active_skill');
     actions.push('build_house', 'sell_building', 'mortgage_property', 'unmortgage_property', 'propose_trade');
     return actions;
   }

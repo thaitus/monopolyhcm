@@ -5,11 +5,11 @@ import {
   canSellBuildingOnTile,
   canUnmortgageTile,
   countOwnedInGroup,
+  getEffectiveUnmortgageCost,
   getMortgageValue,
   getPropertyGroupTiles,
   getSellBuildingRefund,
   getTile,
-  getUnmortgageCost,
   groupHasBuildings,
   isPropertyTile,
   isPurchasableTile,
@@ -430,7 +430,7 @@ export function buildAssetSummary(state: GameState, playerId: number): AssetSumm
     if (!prop || prop.ownerId !== playerId) continue;
 
     const mortgageValue = getMortgageValue(tile.index);
-    const unmortgageCost = getUnmortgageCost(tile.index);
+    const unmortgageCost = getEffectiveUnmortgageCost(state, playerId, tile.index);
     const sellBuildingRefund = isPropertyTile(tile) ? getSellBuildingRefund(tile.index) : 0;
     const sellCheck = isPropertyTile(tile)
       ? canSellBuildingOnTile(state, playerId, tile.index)

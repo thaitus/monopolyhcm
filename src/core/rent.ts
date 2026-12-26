@@ -1,4 +1,4 @@
-import { GAME_RULES } from '../data';
+import { CHARACTER_SKILLS, GAME_RULES } from '../data';
 import {
   countOwnedStations,
   countOwnedUtilities,
@@ -13,6 +13,8 @@ export interface RentCalculationOptions {
   stationMultiplier?: number;
   /** Ghi đè hệ số nhân xúc xắc cho Điện lực / Cấp nước (ví dụ thẻ Cơ hội × 10). */
   utilityMultiplierOverride?: number;
+  /** Người phải trả thuê (dùng để áp dụng kỹ năng bị động giảm thuê nếu có). */
+  payerId?: number;
 }
 
 /**
@@ -37,25 +39,40 @@ export function calculateRent(
   }
 
   if (tile.kind === 'property') {
+    let rent = tile.rents[0];
     if (prop.hasHotel) {
-      return roundMoney(tile.rents[5]);
+      rent = tile.rents[5];
+    } else if (prop.houses > 0) {
+      rent = tile.rents[prop.houses];
+    } else if (ownsFullGroup(state, owner.id, tile.group)) {
+      rent = tile.rents[0] * GAME_RULES.monopolyUnbuiltRentMultiplier;
     }
-    if (prop.houses > 0) {
-      return roundMoney(tile.rents[prop.houses]);
+
+    if (
+      state.skillsEnabled &&
+      owner.skillId === 'co_sau' &&
+      ownsFullGroup(state, owner.id, tile.group)
+    ) {
+      rent *= 1 + CHARACTER_SKILLS.co_sau.monopolyRentBonusRate;
     }
-    const baseRent = tile.rents[0];
-    if (ownsFullGroup(state, owner.id, tile.group)) {
-      return roundMoney(baseRent * GAME_RULES.monopolyUnbuiltRentMultiplier);
-    }
-    return roundMoney(baseRent);
+    return roundMoney(rent);
   }
+
+  const payer =
+    options.payerId !== undefined
+      ? state.players.find((p) => p.id === options.payerId) ?? null
+      : null;
 
   if (tile.kind === 'station') {
     const ownedCount = countOwnedStations(state, owner.id);
     if (ownedCount <= 0) return 0;
     const base = GAME_RULES.stationRents[Math.min(ownedCount, 4) - 1];
     const mult = options.stationMultiplier ?? 1;
-    return roundMoney(base * mult);
+    let rent = base * mult;
+    if (state.skillsEnabled && payer?.skillId === 'chu_tu') {
+      rent *= 1 - CHARACTER_SKILLS.chu_tu.stationUtilityRentDiscountRate;
+    }
+    return roundMoney(rent);
   }
 
   if (tile.kind === 'utility') {
@@ -64,7 +81,11 @@ export function calculateRent(
     const mult =
       options.utilityMultiplierOverride ??
       (ownedCount >= 2 ? GAME_RULES.utilityMultipliers[1] : GAME_RULES.utilityMultipliers[0]);
-    return roundMoney(diceTotal * mult);
+    let rent = diceTotal * mult;
+    if (state.skillsEnabled && payer?.skillId === 'chu_tu') {
+      rent *= 1 - CHARACTER_SKILLS.chu_tu.stationUtilityRentDiscountRate;
+    }
+    return roundMoney(rent);
   }
 
   return 0;
