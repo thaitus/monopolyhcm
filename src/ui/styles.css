@@ -105,7 +105,7 @@ body {
 .side-players-slot {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 28px;
   flex: 0 0 auto;
 }
 
@@ -809,27 +809,28 @@ body {
   padding: 12px 22px;
 }
 
-/* Bong bóng thoại AI dạng nổi (position: absolute -> 0px chiếm chỗ, không gây cuộn thẻ) */
+/* Bong bóng thoại AI dạng nổi nằm trọn trong khe trống 28px trên đỉnh thẻ (không đè tên hay thẻ khác!) */
 .ai-speech-bubble {
   position: absolute;
-  top: -13px;
-  left: 16px;
-  right: 16px;
+  top: -25px;
+  left: 10px;
+  right: 10px;
+  height: 22px;
   z-index: 35;
   pointer-events: none;
   background: #fffbeb;
   border: 2px solid var(--turn);
   border-radius: 999px;
-  padding: 4px 12px;
-  font-size: 12px;
+  padding: 0 10px;
+  font-size: 11.5px;
   font-weight: 700;
   color: #78350f;
-  line-height: 1.2;
+  line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: center;
-  box-shadow: 0 5px 14px rgba(43, 45, 66, 0.18);
+  box-shadow: 0 3px 10px rgba(43, 45, 66, 0.14);
   animation: speechPop 0.18s ease-out;
 }
 
@@ -2034,6 +2035,191 @@ body {
 
 .hidden {
   display: none !important;
+}
+
+/* ===== Đợt sửa lỗi theo docs/FEEDBACK.md ===== */
+.speed-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.speed-btn {
+  font-family: var(--font-title);
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 3px 7px;
+  border-radius: 8px;
+  border: 1.8px solid var(--border-main);
+  background: #f8fafc;
+  color: var(--ink);
+  cursor: pointer;
+  line-height: 1.1;
+}
+
+.speed-btn:hover {
+  background: #e0f2fe;
+}
+
+.speed-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.speed-skip.active {
+  background: #f59e0b;
+  color: var(--ink);
+}
+
+/* Chip tên ngắn của ô đất trên thẻ người chơi (≤15 ô vẫn không cuộn dọc) */
+.prop-chip-short {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1.4px solid var(--line-soft);
+  background: #ffffff;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.prop-chip-short:hover {
+  border-color: var(--primary);
+  background: #f0f9ff;
+}
+
+.prop-chip-short.mortgaged {
+  opacity: 0.6;
+  background: #fef2f2;
+  border-color: #fca5a5;
+  text-decoration: line-through;
+}
+
+.prop-dot-sm {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.mini-house-num {
+  display: inline-block;
+  font-size: 8.5px;
+  font-weight: 900;
+  color: #ffffff;
+  background: #16a34a;
+  border-radius: 3px;
+  padding: 0 2.5px;
+  line-height: 1.25;
+}
+
+.mini-hotel-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: #dc2626;
+}
+
+/* Thoại AI bên trong bảng đấu giá (không bị backdrop làm mờ) */
+.auction-p-speech {
+  margin-top: 3px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  font-size: 11px;
+  font-weight: 600;
+  color: #78350f;
+  line-height: 1.25;
+}
+
+/* Phản hồi AI từ chối đổi đất ngay trong popup */
+.trade-feedback-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 2px solid #cbd5e1;
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.trade-feedback-banner.feedback-close {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #78350f;
+}
+
+.trade-feedback-banner.feedback-far {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #7f1d1d;
+}
+
+.feedback-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-title);
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.feedback-close .feedback-badge {
+  background: #d97706;
+}
+
+.feedback-far .feedback-badge {
+  background: #dc2626;
+}
+
+.feedback-hint {
+  font-weight: 600;
+  margin-top: 2px;
+  font-size: 12.5px;
+}
+
+/* Căn chỉnh modal Chỉnh ±1 bước không rớt dòng */
+.tactic-opt-title {
+  white-space: nowrap;
+}
+
+.tactic-opt-steps {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  line-height: 1.2;
+}
+
+/* Hộp xem trước kỹ năng chủ động */
+.skill-preview-box {
+  background: #f5f3ff;
+  border: 2px solid #a78bfa;
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 14px;
+  color: #1e293b;
+}
+
+.skill-cd-warn {
+  margin-top: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #6d28d9;
 }
 
 /* ===== Đợt 5B: Sự kiện thành phố & Thẻ mưu kế ===== */

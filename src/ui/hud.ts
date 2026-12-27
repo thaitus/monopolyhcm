@@ -23,6 +23,8 @@ import {
   canMortgageTile,
   canSellBuildingOnTile,
   canUnmortgageTile,
+  countOwnedStationsAndUtilities,
+  findNearestTileIndex,
   getActiveCityEventInfo,
   getCardById,
   getChuTuActiveSkillCash,
@@ -36,6 +38,7 @@ import {
   getNextEventAnnouncementRound,
   getSellBuildingRefund,
   getSkillCooldownRemaining,
+  getStationTiles,
   getTile,
   getUpcomingCityEventInfo,
   isPropertyTile,
@@ -54,9 +57,19 @@ import {
   buildAuctionViewModel,
   buildBankruptcyPreview,
   buildTradePreview,
+  computeAuctionBidValidation,
+  getShortTileName,
   getTileAccentColor,
   shouldClearModalHost,
 } from './dialogModels';
+
+export interface TradeFeedbackState {
+  partnerId: number;
+  partnerName: string;
+  closeness: 'close' | 'far';
+  quote: string;
+  hint: string;
+}
 
 export interface AiSlotConfig {
   isAi: boolean;
@@ -84,6 +97,9 @@ export interface HudCallbacks {
   onSelectTile: (tileIndex: number | null) => void;
   onNewGameRequest: () => void;
   onDismissCard: () => void;
+  onSpeedChange: (speed: 1 | 2 | 4) => void;
+  onSkipAnimationsChange: (skip: boolean) => void;
+  onClearTradeFeedback: () => void;
 }
 
 function escapeHtml(text: string): string {
@@ -135,9 +151,14 @@ export class HudOverlay {
   private assetModalOpen = false;
   private tradeModalOpen = false;
   private tradeDraft: TradeOffer | null = null;
+  private tradeFeedback: TradeFeedbackState | null = null;
+  private skillConfirmOpen = false;
   private bankruptcyConfirmOpen = false;
   private setupOpen = false;
   private modalRenderSignature = '';
+  private lastSpeechMap: Record<number, AiSpeechState | undefined> = {};
+  private lastSpeedMultiplier: 1 | 2 | 4 = 1;
+  private lastSkipAnimations = false;
   private lastRenderContext: {
     state: GameState;
     decisionPlayerId: number | null;
@@ -340,13 +361,34 @@ export class HudOverlay {
       activeCardToastId: string | null;
       playerConfigs?: AiSlotConfig[];
       aiSpeech?: Record<number, AiSpeechState | undefined>;
+      speedMultiplier?: 1 | 2 | 4;
+      skipAnimations?: boolean;
+      reopenTradeWithFeedback?: { offer: TradeOffer; feedback: TradeFeedbackState | null } | null;
     },
   ): void {
     const decisionPlayerId = getDecisionPlayerId(state);
     const configs = options.playerConfigs ?? [];
     const speechMap = options.aiSpeech ?? {};
+    this.lastSpeechMap = speechMap;
+    this.lastSpeedMultiplier = options.speedMultiplier ?? 1;
+    this.lastSkipAnimations = Boolean(options.skipAnimations);
     const isAiTurn = decisionPlayerId !== null && Boolean(configs[decisionPlayerId]?.isAi);
     this.lastRenderContext = { state, decisionPlayerId, busy: options.busy, isAiTurn };
+
+    // Nếu AI vừa từ chối đề nghị đổi đất của người chơi -> mở lại bảng với nguyên lựa chọn + phản hồi
+    if (options.reopenTradeWithFeedback?.feedback && !isAiTurn) {
+      this.tradeDraft = {
+        ...options.reopenTradeWithFeedback.offer,
+        offerTileIndices: [...options.reopenTradeWithFeedback.offer.offerTileIndices],
+        requestTileIndices: [...options.reopenTradeWithFeedback.offer.requestTileIndices],
+      };
+      this.tradeFeedback = options.reopenTradeWithFeedback.feedback;
+      this.tradeModalOpen = true;
+      this.assetModalOpen = false;
+      this.skillConfirmOpen = false;
+      this.bankruptcyConfirmOpen = false;
+      this.modalRenderSignature = '';
+    }
 
     // Khi đổi pha khỏi debt / pre_roll / post_roll, tự đóng các hộp thoại phụ
     if (state.phase !== 'debt') {
@@ -355,9 +397,13 @@ export class HudOverlay {
     if (state.phase !== 'pre_roll' && state.phase !== 'post_roll') {
       this.assetModalOpen = false;
     }
+    if (state.phase !== 'pre_roll' && state.phase !== 'post_roll' && state.phase !== 'buy_decision') {
+      this.skillConfirmOpen = false;
+    }
     if (state.phase !== 'pre_roll' && state.phase !== 'post_roll' && state.phase !== 'debt') {
       this.tradeModalOpen = false;
       this.tradeDraft = null;
+      this.tradeFeedback = null;
     }
 
     this.renderEventBanner(state);
@@ -456,6 +502,15 @@ export class HudOverlay {
           <span class="bank-pill">🏠 ${state.bank.houses}/${GAME_RULES.bankHouses}</span>
           <span class="bank-pill bank-pill-hotel">🏢 ${state.bank.hotels}/${GAME_RULES.bankHotels}</span>
         </div>
+        <div class="speed-controls">
+          ${([1, 2, 4] as const)
+            .map(
+              (s) =>
+                `<button class="speed-btn ${this.lastSpeedMultiplier === s && !this.lastSkipAnimations ? 'active' : ''}" data-speed="${s}" type="button">${s}×</button>`,
+            )
+            .join('')}
+          <button class="speed-btn speed-skip ${this.lastSkipAnimations ? 'active' : ''}" id="btn-toggle-skip" type="button" title="Bỏ qua hoạt ảnh xúc xắc và quân cờ">⏭</button>
+        </div>
       </div>
     `;
 
@@ -471,6 +526,17 @@ export class HudOverlay {
 
     this.leftPlayersHost.querySelector('#btn-new-game')?.addEventListener('click', () => {
       this.callbacks.onNewGameRequest();
+    });
+
+    this.rightPlayersHost.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const speed = Number(btn.dataset.speed) as 1 | 2 | 4;
+        if (this.lastSkipAnimations) this.callbacks.onSkipAnimationsChange(false);
+        this.callbacks.onSpeedChange(speed);
+      });
+    });
+    this.rightPlayersHost.querySelector('#btn-toggle-skip')?.addEventListener('click', () => {
+      this.callbacks.onSkipAnimationsChange(!this.lastSkipAnimations);
     });
 
     this.root.querySelectorAll<HTMLElement>('[data-prop-tile]').forEach((el) => {
@@ -574,6 +640,7 @@ export class HudOverlay {
       tacticStripHtml = `<div class="player-tactic-strip">${cardBadges}${deferredBadge}</div>`;
     }
 
+    const useShortNames = ownedTiles.length <= 15;
     const chipsHtml =
       ownedTiles.length === 0
         ? '<span class="prop-empty">Chưa sở hữu bất động sản nào</span>'
@@ -581,6 +648,7 @@ export class HudOverlay {
             .map((t) => {
               const prop = state.properties[t.index];
               const color = getTileColor(t);
+              const shortName = getShortTileName(t.index);
               const buildTooltip = prop.mortgaged
                 ? ' • Đang thế chấp'
                 : prop.hasHotel
@@ -588,6 +656,25 @@ export class HudOverlay {
                   : prop.houses > 0
                     ? ` • ${prop.houses} nhà`
                     : '';
+              if (useShortNames) {
+                const buildMini = prop.hasHotel
+                  ? ' <span class="mini-hotel-dot" aria-hidden="true"></span>'
+                  : prop.houses > 0
+                    ? ` <span class="mini-house-num">${prop.houses}</span>`
+                    : '';
+                return `
+                  <button
+                    type="button"
+                    class="prop-chip-short ${prop.mortgaged ? 'mortgaged' : ''}"
+                    data-prop-tile="${t.index}"
+                    title="${escapeHtml(t.name)} (#${t.index})${buildTooltip} • Bấm để quản lý"
+                    aria-label="${escapeHtml(t.name)}${buildTooltip}"
+                  >
+                    <span class="prop-dot-sm" style="background:${color};"></span>
+                    <span class="prop-short-text">${escapeHtml(shortName)}</span>${buildMini}
+                  </button>
+                `;
+              }
               const innerLabel =
                 t.kind === 'station'
                   ? t.index === 25
@@ -905,7 +992,11 @@ export class HudOverlay {
     this.actionButtons.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const act = btn.dataset.act as GameAction['type'];
-        if (act === 'use_jail_card') {
+        if (act === 'use_active_skill') {
+          this.skillConfirmOpen = true;
+          this.modalRenderSignature = '';
+          this.refreshCurrentModal();
+        } else if (act === 'use_jail_card') {
           this.callbacks.onAction(player.id, { type: 'use_jail_card' });
         } else if (
           act === 'roll_dice' ||
@@ -914,7 +1005,6 @@ export class HudOverlay {
           act === 'decline_property' ||
           act === 'accept_trade' ||
           act === 'reject_trade' ||
-          act === 'use_active_skill' ||
           act === 'pay_deferred_debt' ||
           act === 'end_turn'
         ) {
@@ -1160,7 +1250,9 @@ export class HudOverlay {
       requestJailCards: 0,
     };
     this.tradeModalOpen = true;
+    this.tradeFeedback = null;
     this.assetModalOpen = false;
+    this.skillConfirmOpen = false;
     this.bankruptcyConfirmOpen = false;
     this.modalRenderSignature = '';
     this.refreshCurrentModal();
@@ -1222,7 +1314,8 @@ export class HudOverlay {
         this.customBidAmount = null;
         this.lastAuctionKey = auctionKey;
       }
-      const sig = `auction:${auctionKey}:${decisionPlayerId}:${busy}:${isAiTurn}:${this.customBidAmount ?? ''}`;
+      const auctionSpeechKey = state.players.map((p) => this.lastSpeechMap[p.id]?.text ?? '').join('|');
+      const sig = `auction:${auctionKey}:${decisionPlayerId}:${busy}:${isAiTurn}:${this.customBidAmount ?? ''}:${auctionSpeechKey}`;
       if (sig === this.modalRenderSignature) return;
       this.modalRenderSignature = sig;
       this.renderAuctionModal(state, decisionPlayerId, busy, isAiTurn);
@@ -1265,12 +1358,26 @@ export class HudOverlay {
     }
 
     if (
+      (state.phase === 'pre_roll' || state.phase === 'post_roll' || state.phase === 'buy_decision') &&
+      decisionPlayerId !== null &&
+      !isAiTurn &&
+      this.skillConfirmOpen
+    ) {
+      const sig = `skill_confirm:${decisionPlayerId}:${state.phase}:${state.pendingBuyTileIndex ?? -1}:${state.players[decisionPlayerId]?.position ?? 0}:${busy}`;
+      if (sig === this.modalRenderSignature) return;
+      this.modalRenderSignature = sig;
+      this.renderSkillConfirmModal(state, decisionPlayerId, busy);
+      return;
+    }
+
+    if (
       (state.phase === 'pre_roll' || state.phase === 'post_roll') &&
       decisionPlayerId !== null &&
       !isAiTurn
     ) {
       if (this.tradeModalOpen && this.tradeDraft) {
-        const sig = `trade_draft:${state.phase}:${JSON.stringify(this.tradeDraft)}:${state.players.map((p) => p.cash).join(',')}:${busy}`;
+        const fbKey = this.tradeFeedback ? `${this.tradeFeedback.partnerId}:${this.tradeFeedback.closeness}:${this.tradeFeedback.quote}` : '';
+        const sig = `trade_draft:${state.phase}:${JSON.stringify(this.tradeDraft)}:${state.players.map((p) => p.cash).join(',')}:${fbKey}:${busy}`;
         if (sig === this.modalRenderSignature) return;
         this.modalRenderSignature = sig;
         this.renderTradeProposalModal(state, decisionPlayerId, busy, false);
@@ -1326,6 +1433,10 @@ export class HudOverlay {
           badgeHtml = '<span class="auction-role role-bankrupt">Phá sản</span>';
           cardClass = 'is-passed';
         }
+        const pSpeech = this.lastSpeechMap[p.playerId]?.text;
+        const pSpeechHtml = pSpeech
+          ? `<div class="auction-p-speech">“${escapeHtml(pSpeech)}”</div>`
+          : '';
         return `
           <div class="auction-participant ${cardClass}">
             <img src="${this.avatarUris[p.playerId]}" alt="${escapeHtml(p.name)}" style="border-color:${ch.color};background:${ch.accentColor};" />
@@ -1333,6 +1444,7 @@ export class HudOverlay {
               <div class="auction-p-name" style="color:${ch.color};">${escapeHtml(p.name)}</div>
               <div class="auction-p-cash">Tiền mặt: ${formatMoney(p.cash)}</div>
               ${badgeHtml}
+              ${pSpeechHtml}
             </div>
           </div>
         `;
@@ -1398,17 +1510,17 @@ export class HudOverlay {
               <button class="btn btn-sm" data-add="100" type="button">+100</button>
             </div>
           </div>
-          ${bidErrorHtml}
+          <div id="auction-bid-error-slot">${bidErrorHtml}</div>
           <div class="impact-grid">
             <div class="impact-box impact-gain">
-              <div class="impact-title">Nếu bạn thắng ở mức ${vm.previewBid} tr — ĐƯỢC</div>
-              <div class="impact-main">Sở hữu <strong>${escapeHtml(vm.tileName)}</strong> (${diffText})</div>
+              <div class="impact-title" id="auction-gain-title">Nếu bạn thắng ở mức ${vm.previewBid} tr — ĐƯỢC</div>
+              <div class="impact-main" id="auction-gain-main">Sở hữu <strong>${escapeHtml(vm.tileName)}</strong> (${diffText})</div>
               <div class="impact-sub">${groupBadge}</div>
             </div>
             <div class="impact-box impact-loss">
-              <div class="impact-title">Nếu bạn thắng ở mức ${vm.previewBid} tr — MẤT</div>
-              <div class="impact-main">Trừ <strong class="text-expense">${vm.previewBid} tr</strong> tiền mặt</div>
-              <div class="impact-sub">Còn lại: <strong>${formatMoney(vm.cashAfterBid)}</strong> (từ ${formatMoney(bidder?.cash ?? 0)})</div>
+              <div class="impact-title" id="auction-loss-title">Nếu bạn thắng ở mức ${vm.previewBid} tr — MẤT</div>
+              <div class="impact-main" id="auction-loss-main">Trừ <strong class="text-expense">${vm.previewBid} tr</strong> tiền mặt</div>
+              <div class="impact-sub" id="auction-loss-sub">Còn lại: <strong>${formatMoney(vm.cashAfterBid)}</strong> (từ ${formatMoney(bidder?.cash ?? 0)})</div>
             </div>
           </div>
           <div class="modal-actions">
@@ -1464,34 +1576,57 @@ export class HudOverlay {
     `;
 
     const input = this.modalHost.querySelector<HTMLInputElement>('#auction-bid-input');
-    const applyBidDraft = (next: number) => {
-      this.customBidAmount = Math.max(vm.minBid, Math.floor(next));
-      this.modalRenderSignature = '';
-      this.refreshCurrentModal();
-      const refreshed = this.modalHost.querySelector<HTMLInputElement>('#auction-bid-input');
-      if (refreshed) {
-        refreshed.focus();
+    // Cập nhật tại chỗ (KHÔNG thay innerHTML) để tránh nuốt cú click đầu tiên khi ô nhập nhả focus!
+    const updateBidPreviewInPlace = (rawVal: number, syncInput = false) => {
+      if (!bidder) return;
+      const check = computeAuctionBidValidation(vm.minBid, vm.listedPrice, bidder.cash, rawVal);
+      this.customBidAmount = check.bid;
+      if (syncInput && input) {
+        input.value = String(check.bid);
+      }
+      const placeBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-place-bid');
+      if (placeBtn) {
+        placeBtn.disabled = !check.valid;
+        placeBtn.textContent = `🔨 Trả giá ${check.bid} tr`;
+      }
+      const errSlot = this.modalHost.querySelector('#auction-bid-error-slot');
+      if (errSlot) {
+        errSlot.innerHTML = check.errorText
+          ? `<div class="inline-warning">⚠️ ${escapeHtml(check.errorText)}</div>`
+          : '';
+      }
+      const gainTitle = this.modalHost.querySelector('#auction-gain-title');
+      if (gainTitle) gainTitle.textContent = `Nếu bạn thắng ở mức ${check.bid} tr — ĐƯỢC`;
+      const gainMain = this.modalHost.querySelector('#auction-gain-main');
+      if (gainMain) {
+        const diffHtml =
+          check.priceDiff < 0
+            ? `<span class="text-income">rẻ hơn giá gốc ${Math.abs(check.priceDiff)} tr</span>`
+            : check.priceDiff > 0
+              ? `<span class="text-expense">cao hơn giá gốc +${check.priceDiff} tr</span>`
+              : `<span>bằng đúng giá niêm yết</span>`;
+        gainMain.innerHTML = `Sở hữu <strong>${escapeHtml(vm.tileName)}</strong> (${diffHtml})`;
+      }
+      const lossTitle = this.modalHost.querySelector('#auction-loss-title');
+      if (lossTitle) lossTitle.textContent = `Nếu bạn thắng ở mức ${check.bid} tr — MẤT`;
+      const lossMain = this.modalHost.querySelector('#auction-loss-main');
+      if (lossMain) lossMain.innerHTML = `Trừ <strong class="text-expense">${check.bid} tr</strong> tiền mặt`;
+      const lossSub = this.modalHost.querySelector('#auction-loss-sub');
+      if (lossSub) {
+        lossSub.innerHTML = `Còn lại: <strong>${formatMoney(check.cashAfter)}</strong> (từ ${formatMoney(bidder.cash)})`;
       }
     };
 
+    input?.addEventListener('input', () => {
+      updateBidPreviewInPlace(Number(input.value), false);
+    });
     input?.addEventListener('change', () => {
       const val = Number(input.value);
-      if (Number.isFinite(val)) applyBidDraft(val);
-    });
-    input?.addEventListener('input', () => {
-      const val = Number(input.value);
-      if (!Number.isFinite(val)) return;
-      this.customBidAmount = Math.floor(val);
-      const placeBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-place-bid');
-      if (placeBtn && bidder) {
-        const valid = val >= vm.minBid && val <= bidder.cash && Number.isInteger(val);
-        placeBtn.disabled = !valid;
-        placeBtn.textContent = `🔨 Trả giá ${Math.floor(val)} tr`;
-      }
+      if (Number.isFinite(val)) updateBidPreviewInPlace(val, false);
     });
 
     this.modalHost.querySelector<HTMLButtonElement>('[data-set-min]')?.addEventListener('click', () => {
-      applyBidDraft(vm.minBid);
+      updateBidPreviewInPlace(vm.minBid, true);
     });
 
     this.modalHost.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((btn) => {
@@ -1499,7 +1634,7 @@ export class HudOverlay {
         const add = Number(btn.dataset.add);
         const cap = bidder ? Math.max(vm.minBid, bidder.cash) : vm.minBid;
         const base = Number(input?.value || vm.minBid);
-        applyBidDraft(Math.min(cap, Math.max(vm.minBid, base + add)));
+        updateBidPreviewInPlace(Math.min(cap, Math.max(vm.minBid, base + add)), true);
       });
     });
 
@@ -1646,6 +1781,18 @@ export class HudOverlay {
             ${partnerTabsHtml}
           </div>
 
+          ${
+            this.tradeFeedback
+              ? `<div class="trade-feedback-banner feedback-${this.tradeFeedback.closeness}">
+                  <span class="feedback-badge">${this.tradeFeedback.closeness === 'close' ? 'GẦN ĐƯỢC' : 'CÒN XA'}</span>
+                  <div class="feedback-body">
+                    <strong>${escapeHtml(this.tradeFeedback.partnerName)}:</strong> “${escapeHtml(this.tradeFeedback.quote)}”
+                    <div class="feedback-hint">${escapeHtml(this.tradeFeedback.hint)}</div>
+                  </div>
+                </div>`
+              : ''
+          }
+
           <div class="trade-columns">
             <div class="trade-col trade-col-give">
               <div class="trade-col-head">
@@ -1707,22 +1854,22 @@ export class HudOverlay {
           <div class="impact-grid">
             <div class="impact-box impact-loss">
               <div class="impact-title">Tóm tắt bạn MẤT</div>
-              <div class="impact-main">${escapeHtml(formatSideList(preview.from.giveTiles, preview.from.giveCash, preview.from.giveJailCards))}</div>
-              <div class="impact-sub">Giá trị quy đổi: <strong>${formatMoney(preview.from.giveEquityTotal)}</strong> ${toGroupBonus}</div>
+              <div class="impact-main" id="trade-loss-main">${escapeHtml(formatSideList(preview.from.giveTiles, preview.from.giveCash, preview.from.giveJailCards))}</div>
+              <div class="impact-sub">Giá trị quy đổi: <strong id="trade-loss-eq">${formatMoney(preview.from.giveEquityTotal)}</strong> ${toGroupBonus}</div>
             </div>
             <div class="impact-box impact-gain">
               <div class="impact-title">Tóm tắt bạn ĐƯỢC</div>
-              <div class="impact-main">${escapeHtml(formatSideList(preview.from.receiveTiles, preview.from.receiveCash, preview.from.receiveJailCards))}</div>
-              <div class="impact-sub">Giá trị quy đổi: <strong>${formatMoney(preview.from.receiveEquityTotal)}</strong> ${fromGroupBonus}</div>
+              <div class="impact-main" id="trade-gain-main">${escapeHtml(formatSideList(preview.from.receiveTiles, preview.from.receiveCash, preview.from.receiveJailCards))}</div>
+              <div class="impact-sub">Giá trị quy đổi: <strong id="trade-gain-eq">${formatMoney(preview.from.receiveEquityTotal)}</strong> ${fromGroupBonus}</div>
             </div>
           </div>
 
-          <div class="trade-summary-strip">
+          <div class="trade-summary-strip" id="trade-summary-strip">
             <span>Tiền mặt của bạn: <strong>${formatMoney(preview.from.cashBefore)} → ${formatMoney(preview.from.cashAfter)}</strong> (<span class="${preview.from.netCashDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(preview.from.netCashDelta)}</span>)</span>
             <span>Chênh lệch tài sản quy đổi: <strong class="${preview.from.netWorthDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(preview.from.netWorthDelta)}</strong> <small>(đất thế chấp tính 50%)</small></span>
           </div>
 
-          ${!preview.validation.ok ? `<div class="inline-warning">⚠️ ${escapeHtml(preview.validation.error)}</div>` : ''}
+          <div id="trade-validation-slot">${!preview.validation.ok ? `<div class="inline-warning">⚠️ ${escapeHtml(preview.validation.error)}</div>` : ''}</div>
 
           <div class="modal-actions">
             <button class="btn" id="btn-cancel-trade" type="button">${fromDebt ? '← Quay lại xử lý nợ' : 'Hủy'}</button>
@@ -1735,6 +1882,8 @@ export class HudOverlay {
     const close = () => {
       this.tradeModalOpen = false;
       this.tradeDraft = null;
+      this.tradeFeedback = null;
+      this.callbacks.onClearTradeFeedback();
       this.modalRenderSignature = '';
       this.refreshCurrentModal();
     };
@@ -1778,7 +1927,8 @@ export class HudOverlay {
       });
     });
 
-    const updateCash = (side: 'offer' | 'request', nextVal: number) => {
+    // Cập nhật tại chỗ (KHÔNG thay innerHTML) khi nhập số tiền để không nuốt cú click đầu tiên vào nút Gửi đề nghị!
+    const updateCashInPlace = (side: 'offer' | 'request', nextVal: number, syncInput = false) => {
       if (!this.tradeDraft) return;
       const cap = side === 'offer' ? fromPlayer.cash : toPlayer.cash;
       const clamped = Math.max(0, Math.min(cap, Math.floor(Number.isFinite(nextVal) ? nextVal : 0)));
@@ -1786,28 +1936,62 @@ export class HudOverlay {
         side === 'offer'
           ? { ...this.tradeDraft, offerCash: clamped }
           : { ...this.tradeDraft, requestCash: clamped };
-      this.modalRenderSignature = '';
-      this.refreshCurrentModal();
+      if (syncInput) {
+        const el = this.modalHost.querySelector<HTMLInputElement>(
+          side === 'offer' ? '#trade-offer-cash' : '#trade-request-cash',
+        );
+        if (el) el.value = String(clamped);
+      }
+      const livePreview = buildTradePreview(state, this.tradeDraft);
+      const lossMain = this.modalHost.querySelector('#trade-loss-main');
+      if (lossMain) {
+        lossMain.textContent = formatSideList(livePreview.from.giveTiles, livePreview.from.giveCash, livePreview.from.giveJailCards);
+      }
+      const gainMain = this.modalHost.querySelector('#trade-gain-main');
+      if (gainMain) {
+        gainMain.textContent = formatSideList(livePreview.from.receiveTiles, livePreview.from.receiveCash, livePreview.from.receiveJailCards);
+      }
+      const lossEq = this.modalHost.querySelector('#trade-loss-eq');
+      if (lossEq) lossEq.textContent = formatMoney(livePreview.from.giveEquityTotal);
+      const gainEq = this.modalHost.querySelector('#trade-gain-eq');
+      if (gainEq) gainEq.textContent = formatMoney(livePreview.from.receiveEquityTotal);
+      const strip = this.modalHost.querySelector('#trade-summary-strip');
+      if (strip) {
+        strip.innerHTML = `
+          <span>Tiền mặt của bạn: <strong>${formatMoney(livePreview.from.cashBefore)} → ${formatMoney(livePreview.from.cashAfter)}</strong> (<span class="${livePreview.from.netCashDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(livePreview.from.netCashDelta)}</span>)</span>
+          <span>Chênh lệch tài sản quy đổi: <strong class="${livePreview.from.netWorthDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(livePreview.from.netWorthDelta)}</strong> <small>(đất thế chấp tính 50%)</small></span>
+        `;
+      }
+      const valSlot = this.modalHost.querySelector('#trade-validation-slot');
+      if (valSlot) {
+        valSlot.innerHTML = !livePreview.validation.ok
+          ? `<div class="inline-warning">⚠️ ${escapeHtml(livePreview.validation.error)}</div>`
+          : '';
+      }
+      const sendBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-send-trade');
+      if (sendBtn) {
+        sendBtn.disabled = busy || !livePreview.validation.ok;
+      }
     };
 
-    this.modalHost.querySelector<HTMLInputElement>('#trade-offer-cash')?.addEventListener('change', (e) => {
-      updateCash('offer', Number((e.target as HTMLInputElement).value));
-    });
-    this.modalHost.querySelector<HTMLInputElement>('#trade-request-cash')?.addEventListener('change', (e) => {
-      updateCash('request', Number((e.target as HTMLInputElement).value));
-    });
+    const offerInput = this.modalHost.querySelector<HTMLInputElement>('#trade-offer-cash');
+    const requestInput = this.modalHost.querySelector<HTMLInputElement>('#trade-request-cash');
+    offerInput?.addEventListener('input', () => updateCashInPlace('offer', Number(offerInput.value), false));
+    offerInput?.addEventListener('change', () => updateCashInPlace('offer', Number(offerInput.value), false));
+    requestInput?.addEventListener('input', () => updateCashInPlace('request', Number(requestInput.value), false));
+    requestInput?.addEventListener('change', () => updateCashInPlace('request', Number(requestInput.value), false));
 
     this.modalHost.querySelectorAll<HTMLButtonElement>('[data-cash-set]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const [side, raw] = btn.dataset.cashSet!.split(':');
-        updateCash(side as 'offer' | 'request', Number(raw));
+        updateCashInPlace(side as 'offer' | 'request', Number(raw), true);
       });
     });
     this.modalHost.querySelectorAll<HTMLButtonElement>('[data-cash-add]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const [side, raw] = btn.dataset.cashAdd!.split(':');
-        const cur = side === 'offer' ? draft.offerCash : draft.requestCash;
-        updateCash(side as 'offer' | 'request', cur + Number(raw));
+        const cur = side === 'offer' ? this.tradeDraft!.offerCash : this.tradeDraft!.requestCash;
+        updateCashInPlace(side as 'offer' | 'request', cur + Number(raw), true);
       });
     });
 
@@ -2056,7 +2240,6 @@ export class HudOverlay {
 
           <div class="modal-actions">
             <button class="btn btn-primary" id="btn-assets-open-trade" type="button">🤝 Mở đổi đất</button>
-            <button class="btn" id="btn-assets-done" type="button">Đóng</button>
           </div>
         </div>
       </div>
@@ -2068,7 +2251,6 @@ export class HudOverlay {
       this.refreshCurrentModal();
     };
     this.modalHost.querySelector('#btn-close-assets')?.addEventListener('click', close);
-    this.modalHost.querySelector('#btn-assets-done')?.addEventListener('click', close);
     this.modalHost.querySelector('#btn-assets-open-trade')?.addEventListener('click', () => {
       this.openTradeModal(state, playerId);
     });
@@ -2398,6 +2580,118 @@ export class HudOverlay {
     });
   }
 
+  private renderSkillConfirmModal(state: GameState, playerId: number, busy: boolean): void {
+    const player = state.players.find((p) => p.id === playerId);
+    if (!player || !player.skillId) return;
+    const sk = CHARACTER_SKILLS[player.skillId];
+    const ch = this.characters[player.id] ?? this.characters[0];
+
+    let consequenceHtml = '';
+    if (player.skillId === 'player_main') {
+      const targetIdx = findNearestTileIndex(
+        player.position,
+        getStationTiles().map((t) => t.index),
+      );
+      const targetTile = getTile(targetIdx);
+      const targetProp = state.properties[targetIdx];
+      const wrapsGo = targetIdx < player.position;
+      const dist = (targetIdx - player.position + GAME_RULES.boardSize) % GAME_RULES.boardSize;
+
+      let landingLine = 'Ô đặc biệt.';
+      let riskClass = 'impact-neutral';
+      if (targetProp?.ownerId === null && isPurchasableTile(targetTile)) {
+        const priceInfo = getEffectivePurchasePrice(state, player.id, targetIdx);
+        landingLine = `Đất trống — có thể mua với giá ${priceInfo.finalPrice} tr${priceInfo.discount > 0 ? ` (giảm ${priceInfo.discount} tr)` : ''}.`;
+        riskClass = 'impact-good';
+      } else if (targetProp?.ownerId === player.id) {
+        landingLine = 'Bến/ga của bạn — dừng miễn phí.';
+        riskClass = 'impact-good';
+      } else if (targetProp?.mortgaged) {
+        landingLine = 'Đang thế chấp — miễn tiền thuê.';
+        riskClass = 'impact-good';
+      } else if (targetProp?.ownerId !== null) {
+        const owner = state.players.find((p) => p.id === targetProp.ownerId);
+        const rent = calculateRent(state, targetIdx, 0, { payerId: player.id });
+        landingLine = `Của ${owner?.name ?? 'đối thủ'} — sẽ phải trả thuê ${rent} tr!`;
+        riskClass = 'impact-warn';
+      }
+
+      consequenceHtml = `
+        <div class="skill-preview-box">
+          <div><strong>Ô đích:</strong> #${targetIdx} ${escapeHtml(targetTile.name)} (cách ${dist} bước)</div>
+          <div><strong>Qua Xuất phát:</strong> ${wrapsGo ? `Có (+${GAME_RULES.passGoBonus} tr${state.tacticsEnabled ? ' + chọn thẻ mưu kế' : ''})` : 'Không'}</div>
+          <div class="impact-pill ${riskClass}" style="margin-top:4px;">${escapeHtml(landingLine)}</div>
+          <div class="skill-cd-warn">Thay thế lượt đổ xúc xắc hiện tại • Hồi chiêu 8 vòng.</div>
+        </div>
+      `;
+    } else if (player.skillId === 'co_sau' && state.pendingBuyTileIndex !== null) {
+      const tile = getTile(state.pendingBuyTileIndex);
+      if (isPurchasableTile(tile)) {
+        const cfg = CHARACTER_SKILLS.co_sau;
+        const discount = Math.min(cfg.buyDiscountMax, Math.round(tile.price * cfg.buyDiscountRate));
+        const finalPrice = Math.max(0, tile.price - discount);
+        consequenceHtml = `
+          <div class="skill-preview-box">
+            <div><strong>Ô áp dụng:</strong> #${tile.index} ${escapeHtml(tile.name)}</div>
+            <div><strong>Giá gốc → Sau giảm:</strong> ${tile.price} tr → <strong class="text-income">${finalPrice} tr</strong> (tiết kiệm ${discount} tr)</div>
+            <div><strong>Tiền mặt còn sau khi mua:</strong> ${formatMoney(player.cash - finalPrice)}</div>
+            <div class="skill-cd-warn">Hồi chiêu 8 vòng. Chỉ áp dụng cho quyết định mua ô này.</div>
+          </div>
+        `;
+      }
+    } else if (player.skillId === 'chu_tu') {
+      const ownedCount = countOwnedStationsAndUtilities(state, player.id);
+      const gain = getChuTuActiveSkillCash(state, player.id);
+      consequenceHtml = `
+        <div class="skill-preview-box">
+          <div><strong>Số bến/ga & tiện ích sở hữu:</strong> ${ownedCount} ô</div>
+          <div><strong>Tiền mặt nhận ngay:</strong> <strong class="text-income">+${gain} tr</strong> (từ ${formatMoney(player.cash)} → ${formatMoney(player.cash + gain)})</div>
+          <div class="skill-cd-warn">Không tốn lượt đổ xúc xắc • Hồi chiêu 8 vòng.</div>
+        </div>
+      `;
+    } else if (player.skillId === 'anh_bay') {
+      consequenceHtml = player.inJail
+        ? `
+          <div class="skill-preview-box">
+            <div><strong>Hiệu ứng:</strong> Thoát Trạm kẹt xe <strong>miễn phí</strong> (tiết kiệm ${GAME_RULES.jailBail} tr).</div>
+            <div class="skill-cd-warn">Hồi chiêu 8 vòng.</div>
+          </div>
+        `
+        : `
+          <div class="skill-preview-box">
+            <div><strong>Hiệu ứng:</strong> Nhận thêm <strong>+1 lượt đổ xúc xắc</strong> trong lượt này.</div>
+            <div class="skill-cd-warn">Cẩn thận: không tránh được tiền thuê khi đáp vào ô đối thủ • Hồi chiêu 8 vòng.</div>
+          </div>
+        `;
+    }
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card">
+          <h2 class="modal-title">⚡ Xác nhận dùng ${escapeHtml(sk.activeName)}</h2>
+          <p class="modal-subtitle">
+            <strong style="color:${ch.color};">${escapeHtml(player.name)}</strong> • ${escapeHtml(sk.activeDescription)}
+          </p>
+          ${consequenceHtml}
+          <div class="modal-actions">
+            <button class="btn btn-outline" id="btn-cancel-skill" type="button">Hủy</button>
+            <button class="btn btn-skill btn-lg" id="btn-confirm-skill" type="button" ${busy ? 'disabled' : ''}>⚡ Xác nhận dùng kỹ năng</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.modalHost.querySelector('#btn-cancel-skill')?.addEventListener('click', () => {
+      this.skillConfirmOpen = false;
+      this.modalRenderSignature = '';
+      this.refreshCurrentModal();
+    });
+    this.modalHost.querySelector('#btn-confirm-skill')?.addEventListener('click', () => {
+      this.skillConfirmOpen = false;
+      this.callbacks.onAction(player.id, { type: 'use_active_skill' });
+    });
+  }
+
   private renderStepAdjustModal(state: GameState, busy: boolean, isAiTurn: boolean): void {
     const pending = state.pendingStepAdjust;
     if (!pending) return;
@@ -2430,7 +2724,7 @@ export class HudOverlay {
       return { name: `#${idx} ${tile.name}`, note, color: getTileAccentColor(idx) };
     };
 
-    const options: Array<{ delta: -1 | 0 | 1; label: string; badge: string }> = [
+      const options: Array<{ delta: -1 | 0 | 1; label: string; badge: string }> = [
       { delta: -1, label: '-1 bước', badge: 'Dùng thẻ' },
       { delta: 0, label: 'Giữ nguyên', badge: 'Giữ thẻ' },
       { delta: 1, label: '+1 bước', badge: 'Dùng thẻ' },
@@ -2448,9 +2742,10 @@ export class HudOverlay {
             ${busy || isAiTurn ? 'disabled' : ''}
           >
             <div class="tactic-opt-head">
-              <strong>${opt.label} (${steps} bước)</strong>
+              <strong class="tactic-opt-title">${opt.label}</strong>
               <span class="tactic-opt-badge">${opt.badge}</span>
             </div>
+            <div class="tactic-opt-steps">Di chuyển đúng <strong>${steps} bước</strong></div>
             <div class="tactic-opt-dest" style="border-left-color:${dest.color};">
               <div><strong>${escapeHtml(dest.name)}</strong></div>
               <div class="tactic-opt-note">${escapeHtml(dest.note)}</div>

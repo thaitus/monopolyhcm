@@ -12,16 +12,19 @@ import {
 import {
   chooseAiAction,
   detectDialogueTrigger,
+  evaluateAiTradeFeedback,
   pickAiDialogue,
   type AiTurnMemory,
 } from '../ai';
 import { BoardScene } from './BoardScene';
 import { STAGE_HEIGHT, STAGE_WIDTH, computeStageFit } from './layout';
+import { shouldAutoCloseCardOnTurnChange } from '../ui/dialogModels';
 import {
   HudOverlay,
   type AiSlotConfig,
   type AiSpeechState,
   type StartGamePayload,
+  type TradeFeedbackState,
 } from '../ui/hud';
 
 export class GameController {
@@ -39,6 +42,9 @@ export class GameController {
   private activeCardToastId: string | null = null;
   private cardToastTimer: number | null = null;
   private setupOpen = true;
+  private speedMultiplier: 1 | 2 | 4 = 1;
+  private skipAnimations = false;
+  private pendingHumanTradeDraft: { offer: Extract<GameAction, { type: 'propose_trade' }>['offer']; feedback: TradeFeedbackState | null } | null = null;
 
   private playerConfigs: AiSlotConfig[] = [
     { isAi: false, personality: 'co_sau', difficulty: 'normal' },
@@ -77,6 +83,13 @@ export class GameController {
       onSelectTile: (tileIndex) => this.handleSelectTile(tileIndex),
       onNewGameRequest: () => this.openNewGameSetup(),
       onDismissCard: () => this.dismissCardToast(),
+      onSpeedChange: (speed) => this.handleSpeedChange(speed),
+      onSkipAnimationsChange: (skip) => this.handleSkipAnimationsChange(skip),
+      onClearTradeFeedback: () => {
+        if (this.pendingHumanTradeDraft) {
+          this.pendingHumanTradeDraft = { ...this.pendingHumanTradeDraft, feedback: null };
+        }
+      },
     });
 
     this.scene = new BoardScene({
@@ -205,12 +218,15 @@ export class GameController {
     if (!slot || !slot.isAi) return;
 
     const baseDelay = AI_DIFFICULTIES[slot.difficulty].uiDelayMs;
-    const delay =
+    const rawDelay =
       this.state.phase === 'auction' ||
       this.state.phase === 'debt' ||
       this.state.phase === 'trade_response'
         ? Math.max(450, Math.round(baseDelay * 0.85))
         : baseDelay;
+    const delay = this.skipAnimations
+      ? Math.max(60, Math.round(rawDelay / 6))
+      : Math.max(90, Math.round(rawDelay / this.speedMultiplier));
 
     this.aiTimer = window.setTimeout(() => {
       this.aiTimer = null;
@@ -237,6 +253,18 @@ export class GameController {
     this.stageEl.style.transform = `scale(${fit.scale})`;
   };
 
+  private handleSpeedChange(speed: 1 | 2 | 4): void {
+    this.speedMultiplier = speed;
+    this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
+    this.renderHud();
+  }
+
+  private handleSkipAnimationsChange(skip: boolean): void {
+    this.skipAnimations = skip;
+    this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
+    this.renderHud();
+  }
+
   private openNewGameSetup(): void {
     if (this.busy) return;
     this.setupOpen = true;
@@ -258,7 +286,9 @@ export class GameController {
     this.aiRng = createRngState(payload.seed + 991122);
     this.errorMessage = null;
     this.selectedTileIndex = null;
+    this.pendingHumanTradeDraft = null;
     this.dismissCardToast();
+    this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
 
     this.state = createGame({
       seed: payload.seed,
@@ -329,14 +359,82 @@ export class GameController {
     const newLogs = this.state.log.slice(prevLogLen);
     const newCardLogged = newLogs.some((entry) => entry.type === 'card');
 
-    // Gợi ý câu thoại miền Nam & biểu cảm nếu người hành động là AI
+    // Tự động đóng thẻ Cơ hội / Khí vận khi sang lượt mới mà không rút thẻ mới
+    if (shouldAutoCloseCardOnTurnChange(prevState.turn, this.state.turn, newCardLogged)) {
+      this.activeCardToastId = null;
+    }
+
+    // Lưu đề nghị đổi đất của người chơi gửi tới AI để nếu AI từ chối thì giữ nguyên bảng & lựa chọn
+    if (action.type === 'propose_trade') {
+      const fromIsHuman = !this.playerConfigs[action.offer.fromPlayerId]?.isAi;
+      const toIsAi = Boolean(this.playerConfigs[action.offer.toPlayerId]?.isAi);
+      this.pendingHumanTradeDraft =
+        fromIsHuman && toIsAi ? { offer: action.offer, feedback: null } : null;
+    } else if (action.type === 'accept_trade') {
+      this.pendingHumanTradeDraft = null;
+    } else if (
+      action.type === 'reject_trade' &&
+      prevState.pendingTrade &&
+      this.pendingHumanTradeDraft
+    ) {
+      const rejectedOffer = prevState.pendingTrade.offer;
+      const responderSlot = this.playerConfigs[playerId];
+      if (responderSlot?.isAi) {
+        const evalFeedback = evaluateAiTradeFeedback(prevState, playerId, rejectedOffer, {
+          personality: responderSlot.personality,
+          difficulty: responderSlot.difficulty,
+        });
+        const pickedLine = pickAiDialogue(
+          responderSlot.personality,
+          'trade_reject',
+          this.aiRng,
+          DEFAULT_CHARACTERS[playerId]?.id,
+        );
+        this.aiRng = pickedLine.rng;
+        this.pendingHumanTradeDraft = {
+          offer: rejectedOffer,
+          feedback: {
+            partnerName: this.state.players[playerId]?.name ?? 'AI',
+            partnerId: playerId,
+            closeness: evalFeedback.closeness === 'close' ? 'close' : 'far',
+            quote: pickedLine.line.text,
+            hint: evalFeedback.hint,
+          },
+        };
+      } else {
+        this.pendingHumanTradeDraft = null;
+      }
+    }
+
+    // Gợi ý câu thoại miền Nam & biểu cảm đúng theo nhân vật (Minh dùng thoại riêng của Minh!)
     const actorSlot = this.playerConfigs[playerId];
     if (actorSlot?.isAi) {
       const trigger = detectDialogueTrigger(action, prevState, this.state, playerId);
       if (trigger) {
-        const picked = pickAiDialogue(actorSlot.personality, trigger, this.aiRng);
+        const picked = pickAiDialogue(
+          actorSlot.personality,
+          trigger,
+          this.aiRng,
+          DEFAULT_CHARACTERS[playerId]?.id,
+        );
         this.aiRng = picked.rng;
         this.showAiSpeech(playerId, picked.line);
+      }
+    }
+
+    // Nếu có AI khác vừa phá sản trong bước này (ví dụ quá hạn nợ hoãn) -> cho đúng AI đó nói thoại phá sản
+    for (const p of this.state.players) {
+      if (p.id === playerId) continue;
+      if (!prevState.players[p.id]?.bankrupt && p.bankrupt && this.playerConfigs[p.id]?.isAi) {
+        const pSlot = this.playerConfigs[p.id]!;
+        const picked = pickAiDialogue(
+          pSlot.personality,
+          'bankrupt',
+          this.aiRng,
+          DEFAULT_CHARACTERS[p.id]?.id,
+        );
+        this.aiRng = picked.rng;
+        this.showAiSpeech(p.id, picked.line);
       }
     }
 
@@ -347,7 +445,12 @@ export class GameController {
       if (ownerId !== null && ownerId !== undefined && ownerId !== playerId) {
         const ownerSlot = this.playerConfigs[ownerId];
         if (ownerSlot?.isAi) {
-          const picked = pickAiDialogue(ownerSlot.personality, 'rent_received', this.aiRng);
+          const picked = pickAiDialogue(
+            ownerSlot.personality,
+            'rent_received',
+            this.aiRng,
+            DEFAULT_CHARACTERS[ownerId]?.id,
+          );
           this.aiRng = picked.rng;
           this.showAiSpeech(ownerId, picked.line);
         }
@@ -418,6 +521,14 @@ export class GameController {
       activeCardToastId: this.activeCardToastId,
       playerConfigs: this.playerConfigs,
       aiSpeech: this.aiSpeech,
+      speedMultiplier: this.speedMultiplier,
+      skipAnimations: this.skipAnimations,
+      reopenTradeWithFeedback:
+        this.pendingHumanTradeDraft?.feedback ? this.pendingHumanTradeDraft : null,
     });
+    if (this.pendingHumanTradeDraft?.feedback) {
+      // Đã chuyển draft + feedback vào HUD để mở lại ngay, xóa cờ chờ để tránh re-open sau khi người chơi đóng
+      this.pendingHumanTradeDraft = null;
+    }
   }
 }

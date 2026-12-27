@@ -858,18 +858,7 @@ export function chooseAiAction(
     const noisyNet = applyNoise(evalRes.netValue, difficulty.valuationNoise * 0.6, rng);
     rng = noisyNet.rng;
 
-    let requiredSurplus = evalRes.totalGrossValue * (profile.tradeAcceptThreshold - 1);
-    if (evalRes.gainedMonopoly && evalRes.lostMonopolyToOpponent) {
-      // Kèo đôi bên cùng đủ bộ: ưu tiên xét giá trị ròng để tránh khóa chết ván đấu
-      requiredSurplus *= 0.5;
-    } else {
-      if (evalRes.gainedMonopoly) {
-        requiredSurplus -= 65 * profile.monopolyCompletionWeight;
-      }
-      if (evalRes.lostMonopolyToOpponent) {
-        requiredSurplus += 55 * profile.opponentBlockWeight;
-      }
-    }
+    const requiredSurplus = computeTradeRequiredSurplus(evalRes, profile);
 
     const action: GameAction =
       noisyNet.value >= requiredSurplus ? { type: 'accept_trade' } : { type: 'reject_trade' };
@@ -1138,4 +1127,131 @@ export function chooseAiAction(
   }
 
   return { action: { type: 'end_turn' }, rng, memory };
+}
+
+const CLOSE_TRADE_THRESHOLD_RATIO = 0.85;
+
+function computeTradeRequiredSurplus(
+  evalRes: ReturnType<typeof evaluateTradeNetValue>,
+  profile: (typeof AI_PROFILES)[AiPersonalityId],
+): number {
+  let requiredSurplus = evalRes.totalGrossValue * (profile.tradeAcceptThreshold - 1);
+  if (evalRes.gainedMonopoly && evalRes.lostMonopolyToOpponent) {
+    // Kèo đôi bên cùng đủ bộ: ưu tiên xét giá trị ròng để tránh khóa chết ván đấu
+    requiredSurplus *= 0.5;
+  } else {
+    if (evalRes.gainedMonopoly) {
+      requiredSurplus -= 65 * profile.monopolyCompletionWeight;
+    }
+    if (evalRes.lostMonopolyToOpponent) {
+      requiredSurplus += 55 * profile.opponentBlockWeight;
+    }
+  }
+  return requiredSurplus;
+}
+
+export interface AiTradeFeedback {
+  accepted: boolean;
+  closeness: 'accepted' | 'close' | 'far';
+  hint: string;
+}
+
+/**
+ * Phản hồi minh bạch khi AI xét một đề nghị đổi đất từ người chơi.
+ * Dùng đúng công thức và ngưỡng AI đồng ý (không gian lận): chỉ "gần được" khi đạt >= 85% ngưỡng.
+ * Nếu AI từ chối vì lý do chiến lược (sợ đối thủ đủ nhóm / đang dẫn đầu) thì không gợi ý thêm tiền.
+ */
+export function evaluateAiTradeFeedback(
+  state: GameState,
+  aiPlayerId: number,
+  offer: TradeOffer,
+  config: AiAgentConfig,
+): AiTradeFeedback {
+  const profile = AI_PROFILES[config.personality];
+  const difficulty = AI_DIFFICULTIES[config.difficulty];
+
+  if (config.difficulty === 'hard') {
+    const check = evaluateHardTradeEligibility(state, aiPlayerId, offer);
+    if (check.allowed) {
+      return {
+        accepted: true,
+        closeness: 'accepted',
+        hint: 'Kèo hợp lý, đồng ý chốt luôn!',
+      };
+    }
+    const partnerId = offer.toPlayerId === aiPlayerId ? offer.fromPlayerId : offer.toPlayerId;
+    const partnerIsLeader = isNetWorthLeader(state, partnerId);
+    const blockedByMonopoly = check.adv.partnerGainsMonopoly && !check.adv.iGainMonopoly;
+    const blockedByLeader = partnerIsLeader && check.adv.relativeAdvantage < 0;
+
+    // Tính ngưỡng giá trị đầu vào tối thiểu để AI đồng ý (myGain >= 0 và với người dẫn đầu: relativeAdvantage >= 0)
+    const gainShortfall = Math.max(0, -check.adv.myGain);
+    const leaderShortfall = partnerIsLeader ? Math.max(0, -check.adv.relativeAdvantage / 2) : 0;
+    const requiredIncoming = check.adv.myInVal + Math.max(gainShortfall, leaderShortfall);
+    const ratio = requiredIncoming > 0 ? check.adv.myInVal / requiredIncoming : 0;
+    const isClose = ratio >= CLOSE_TRADE_THRESHOLD_RATIO;
+
+    if (blockedByMonopoly) {
+      return {
+        accepted: false,
+        closeness: isClose ? 'close' : 'far',
+        hint: isClose
+          ? 'Gần được rồi! Nhưng AI ngại để bạn đủ nhóm màu, thử đổi kèm ô giúp AI cân bằng nhóm.'
+          : 'Còn xa! Kèo này giúp bạn đủ nhóm màu nên AI ngại nhả.',
+      };
+    }
+    if (blockedByLeader) {
+      return {
+        accepted: false,
+        closeness: isClose ? 'close' : 'far',
+        hint: isClose
+          ? 'Gần được rồi! Nhưng bạn đang dẫn đầu nên AI ngại kèo giúp bạn lợi thế hơn.'
+          : 'Còn xa! Bạn đang dẫn đầu nên AI ngại kèo giúp bạn lợi thế hơn.',
+      };
+    }
+    return {
+      accepted: false,
+      closeness: isClose ? 'close' : 'far',
+      hint: isClose
+        ? 'Gần được rồi! Thử tăng nhẹ phần tiền hoặc thêm một ô phụ là có thể chốt.'
+        : 'Còn xa! Đề nghị hiện tại còn chênh khá nhiều so với mong muốn của AI.',
+    };
+  }
+
+  const evalRes = evaluateTradeNetValue(state, aiPlayerId, offer, profile, difficulty);
+  const requiredSurplus = computeTradeRequiredSurplus(evalRes, profile);
+
+  const gap = requiredSurplus - evalRes.netValue;
+  if (gap <= 0) {
+    return { accepted: true, closeness: 'accepted', hint: 'Kèo ổn đó, chốt liền!' };
+  }
+
+  const requiredIncoming = evalRes.outgoingValue + requiredSurplus;
+  const ratio = requiredIncoming > 0 ? evalRes.incomingValue / requiredIncoming : 0;
+  const isClose = ratio >= CLOSE_TRADE_THRESHOLD_RATIO;
+  const blockedByMonopoly = evalRes.lostMonopolyToOpponent && !evalRes.gainedMonopoly;
+
+  if (blockedByMonopoly) {
+    return {
+      accepted: false,
+      closeness: isClose ? 'close' : 'far',
+      hint: isClose
+        ? 'Gần được rồi! Nhưng AI ngại để bạn đủ nhóm màu, thử đổi kèm ô giúp AI cân bằng nhóm.'
+        : 'Còn xa! Kèo này giúp bạn đủ nhóm màu nên AI ngại nhả.',
+    };
+  }
+
+  if (isClose) {
+    return {
+      accepted: false,
+      closeness: 'close',
+      hint: 'Gần được rồi! Nhích thêm chút tiền hoặc thêm ô phụ là có thể chốt được.',
+    };
+  }
+
+  return {
+    accepted: false,
+    closeness: 'far',
+    hint: 'Còn xa! Đề nghị hiện tại còn chênh khá nhiều so với mong muốn của AI.',
+  };
 }

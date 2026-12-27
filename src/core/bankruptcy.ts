@@ -119,6 +119,7 @@ export function checkAndSetGameOver(state: GameState): boolean {
     state.pendingStepAdjust = null;
     state.pendingRentDecision = null;
     state.pendingTacticOffer = null;
+    state.pendingLandingAfterTactic = null;
     state.pendingBankAuctionQueue = [];
     if (alive[0]) {
       addLog(state, 'game_over', `${alive[0].name} chiến thắng ván đấu!`, {
@@ -239,6 +240,7 @@ export function applyDeclareBankruptcy(state: GameState, playerId: number): {
   debtor.tacticCards = [];
   if (state.pendingTacticOffer?.playerId === debtor.id) {
     state.pendingTacticOffer = null;
+    state.pendingLandingAfterTactic = null;
   }
   if (state.pendingStepAdjust?.playerId === debtor.id) {
     state.pendingStepAdjust = null;

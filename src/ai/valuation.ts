@@ -487,6 +487,8 @@ export function evaluateTradeRelativeAdvantage(
   myGain: number;
   partnerGain: number;
   relativeAdvantage: number;
+  myInVal: number;
+  myOutVal: number;
   iGainMonopoly: boolean;
   partnerGainsMonopoly: boolean;
 } {
@@ -535,6 +537,8 @@ export function evaluateTradeRelativeAdvantage(
     myGain,
     partnerGain,
     relativeAdvantage: roundMoney(myGain - partnerGain),
+    myInVal,
+    myOutVal,
     iGainMonopoly,
     partnerGainsMonopoly,
   };
@@ -549,7 +553,14 @@ export function evaluateTradeNetValue(
   offer: TradeOffer,
   profile: AiPersonalityProfile,
   difficulty: AiDifficultyConfig,
-): { netValue: number; totalGrossValue: number; gainedMonopoly: boolean; lostMonopolyToOpponent: boolean } {
+): {
+  netValue: number;
+  totalGrossValue: number;
+  incomingValue: number;
+  outgoingValue: number;
+  gainedMonopoly: boolean;
+  lostMonopolyToOpponent: boolean;
+} {
   const isRecipient = offer.toPlayerId === viewerId;
   const incomingCash = isRecipient ? offer.offerCash : offer.requestCash;
   const outgoingCash = isRecipient ? offer.requestCash : offer.offerCash;
@@ -605,6 +616,8 @@ export function evaluateTradeNetValue(
   return {
     netValue: roundMoney(incomingValue - outgoingValue),
     totalGrossValue: roundMoney(totalGrossValue),
+    incomingValue,
+    outgoingValue,
     gainedMonopoly,
     lostMonopolyToOpponent,
   };

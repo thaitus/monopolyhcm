@@ -14,6 +14,7 @@ import {
   getJailTokenPlacement,
   getJailTokenPosition,
   getJailZoneRects,
+  getMortgagedBadgeRect,
   getMovePath,
   getOwnerMarkerRect,
   getTileZones,
@@ -257,6 +258,15 @@ describe('Layout bàn cờ 1920×1080 tỉ lệ 16:9', () => {
         rectsOverlap(marker, zones.tokenZoneRect),
         `tile ${tileIndex} marker vs tokenZone`,
       ).toBe(false);
+
+      // Nhãn THẾ CHẤP (`TC`) không đè tên ô, giá, vùng quân cờ hay kẹp chủ sở hữu
+      const mort = getMortgagedBadgeRect(tileIndex);
+      expect(rectsOverlap(mort, zones.labelRect), `tile ${tileIndex} mort vs label`).toBe(false);
+      if (zones.priceRect) {
+        expect(rectsOverlap(mort, zones.priceRect), `tile ${tileIndex} mort vs price`).toBe(false);
+      }
+      expect(rectsOverlap(mort, zones.tokenZoneRect), `tile ${tileIndex} mort vs tokenZone`).toBe(false);
+      expect(rectsOverlap(mort, marker), `tile ${tileIndex} mort vs ownerMarker`).toBe(false);
 
       // Kiểm tra mọi trường hợp có 1, 2, 3, hoặc 4 quân cờ trên ô
       for (let count = 1; count <= 4; count += 1) {

@@ -166,6 +166,7 @@ export function createGame(options: CreateGameOptions): GameState {
     pendingStepAdjust: null,
     pendingRentDecision: null,
     pendingTacticOffer: null,
+    pendingLandingAfterTactic: null,
     winnerId: null,
     log: [],
   };
@@ -259,6 +260,53 @@ function movePlayerBySteps(
   }
 }
 
+function maybePauseForTacticOrResolveLanding(
+  state: GameState,
+  playerId: number,
+  diceTotal: number,
+  options: RentCalculationOptions = {},
+  depth = 0,
+  rollUtilityDice = false,
+): void {
+  if (
+    state.tacticsEnabled &&
+    state.pendingTacticOffer &&
+    state.pendingTacticOffer.playerId === playerId &&
+    !getPlayerById(state, playerId)?.bankrupt &&
+    !state.pendingLandingAfterTactic
+  ) {
+    state.pendingLandingAfterTactic = {
+      playerId,
+      diceTotal,
+      stationMultiplier: options.stationMultiplier,
+      utilityMultiplierOverride: options.utilityMultiplierOverride,
+      rollUtilityDice,
+      depth,
+    };
+    state.phase = 'tactic_choice';
+    return;
+  }
+
+  let effectiveDiceTotal = diceTotal;
+  if (rollUtilityDice) {
+    const player = getPlayerById(state, playerId)!;
+    const targetProp = state.properties[player.position];
+    if (targetProp && targetProp.ownerId !== null && targetProp.ownerId !== playerId && !targetProp.mortgaged) {
+      const specialRoll = rollDice(state.rng);
+      state.rng = specialRoll.rng;
+      effectiveDiceTotal = specialRoll.total;
+      addLog(
+        state,
+        'dice',
+        `${player.name} đổ xúc xắc tính tiền tiện ích: ${specialRoll.dice[0]} + ${specialRoll.dice[1]} = ${effectiveDiceTotal}.`,
+        { actorId: playerId, tileIndex: player.position },
+      );
+    }
+  }
+
+  resolveLanding(state, playerId, effectiveDiceTotal, options, depth);
+}
+
 function resolveLanding(
   state: GameState,
   playerId: number,
@@ -315,12 +363,12 @@ function resolveLanding(
     switch (effect.type) {
       case 'move_to': {
         movePlayerTo(state, playerId, effect.tileIndex, effect.awardPassGo);
-        resolveLanding(state, playerId, diceTotal, {}, depth + 1);
+        maybePauseForTacticOrResolveLanding(state, playerId, diceTotal, {}, depth + 1);
         return;
       }
       case 'move_relative': {
         movePlayerBySteps(state, playerId, effect.delta);
-        resolveLanding(state, playerId, diceTotal, {}, depth + 1);
+        maybePauseForTacticOrResolveLanding(state, playerId, diceTotal, {}, depth + 1);
         return;
       }
       case 'nearest_station': {
@@ -329,7 +377,7 @@ function resolveLanding(
           getStationTiles().map((t) => t.index),
         );
         movePlayerTo(state, playerId, nearest, true);
-        resolveLanding(
+        maybePauseForTacticOrResolveLanding(
           state,
           playerId,
           diceTotal,
@@ -344,25 +392,13 @@ function resolveLanding(
           getUtilityTiles().map((t) => t.index),
         );
         movePlayerTo(state, playerId, nearest, true);
-        const targetProp = state.properties[nearest];
-        let utilityDiceTotal = diceTotal;
-        if (targetProp && targetProp.ownerId !== null && targetProp.ownerId !== playerId && !targetProp.mortgaged) {
-          const specialRoll = rollDice(state.rng);
-          state.rng = specialRoll.rng;
-          utilityDiceTotal = specialRoll.total;
-          addLog(
-            state,
-            'dice',
-            `${player.name} đổ xúc xắc tính tiền tiện ích: ${specialRoll.dice[0]} + ${specialRoll.dice[1]} = ${utilityDiceTotal}.`,
-            { actorId: playerId, tileIndex: nearest },
-          );
-        }
-        resolveLanding(
+        maybePauseForTacticOrResolveLanding(
           state,
           playerId,
-          utilityDiceTotal,
+          diceTotal,
           { utilityMultiplierOverride: effect.rentMultiplier },
           depth + 1,
+          true,
         );
         return;
       }
@@ -537,7 +573,7 @@ function handleRollDice(state: GameState, playerId: number): void {
         return;
       }
       movePlayerBySteps(state, playerId, rolled.total);
-      resolveLanding(state, playerId, rolled.total);
+      maybePauseForTacticOrResolveLanding(state, playerId, rolled.total);
       return;
     }
 
@@ -555,7 +591,7 @@ function handleRollDice(state: GameState, playerId: number): void {
         player.inJail = false;
         player.jailTurns = 0;
         movePlayerBySteps(state, playerId, rolled.total);
-        resolveLanding(state, playerId, rolled.total);
+        maybePauseForTacticOrResolveLanding(state, playerId, rolled.total);
       } else {
         state.pendingForcedJailMove = { playerId, dice: rolled.dice };
         chargePlayer(
@@ -607,7 +643,7 @@ function handleRollDice(state: GameState, playerId: number): void {
   }
 
   movePlayerBySteps(state, playerId, rolled.total);
-  resolveLanding(state, playerId, rolled.total);
+  maybePauseForTacticOrResolveLanding(state, playerId, rolled.total);
 }
 
 export function validateAction(
@@ -820,7 +856,7 @@ export function applyAction(
         );
       }
       movePlayerBySteps(state, playerId, steps);
-      resolveLanding(state, playerId, pending.baseSteps);
+      maybePauseForTacticOrResolveLanding(state, playerId, pending.baseSteps);
       break;
     }
     case 'pay_rent_full':
@@ -926,7 +962,24 @@ export function applyAction(
           { actorId: playerId },
         );
       }
-      state.phase = 'post_roll';
+      if (state.pendingLandingAfterTactic) {
+        const resume = state.pendingLandingAfterTactic;
+        state.pendingLandingAfterTactic = null;
+        const resumeOptions: RentCalculationOptions = {
+          stationMultiplier: resume.stationMultiplier,
+          utilityMultiplierOverride: resume.utilityMultiplierOverride,
+        };
+        maybePauseForTacticOrResolveLanding(
+          state,
+          resume.playerId,
+          resume.diceTotal,
+          resumeOptions,
+          resume.depth,
+          resume.rollUtilityDice,
+        );
+      } else {
+        state.phase = 'post_roll';
+      }
       break;
     }
     case 'pay_jail_bail': {
@@ -1132,7 +1185,7 @@ export function applyAction(
         player.jailTurns = 0;
         const total = move.dice[0] + move.dice[1];
         movePlayerBySteps(state, playerId, total);
-        resolveLanding(state, playerId, total);
+        maybePauseForTacticOrResolveLanding(state, playerId, total);
       }
       break;
     }
@@ -1159,7 +1212,7 @@ export function applyAction(
           { actorId: playerId, tileIndex: nearestStation },
         );
         movePlayerTo(state, playerId, nearestStation, true);
-        resolveLanding(state, playerId, 0);
+        maybePauseForTacticOrResolveLanding(state, playerId, 0);
       } else if (player.skillId === 'co_sau' && state.pendingBuyTileIndex !== null) {
         const cfg = CHARACTER_SKILLS.co_sau;
         player.activeBuyDiscount = {

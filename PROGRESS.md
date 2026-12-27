@@ -1,14 +1,15 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Đã hoàn tất mã nguồn, kiểm thử, mô phỏng cân bằng (0 lần chỉnh) và chụp ảnh ván thật Đợt 5B (Sự kiện thành phố & Thẻ mưu kế) — **chờ duyệt, chưa commit**. Giai đoạn 4 và Đợt 5A đã duyệt, commit và push.
+Giai đoạn 5 (Đợt 5A + 5B), `docs/FEEDBACK.md` và đợt sửa lỗi 10 mục + sửa ngưỡng phản hồi đổi đất đã hoàn tất và commit (giữ nguyên luật & AI theo phương án B — ghi nhận `test:sim` đang fail 1 assertion hòa `10,50%` > `10%`, hẹn xử lý ở Giai đoạn 7). Chưa làm Giai đoạn 6.
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
 - [x] 2. Bàn cờ, quân cờ, xúc xắc, 4 người 1 máy (54/54 test đạt, build đạt — ĐẠT)
 - [x] 3. AI và 3 tính cách (Khó vs Dễ 70,57%, Khó vs Thường 55,15% trên seed mới, build đạt — ĐẠT)
 - [x] 4. Đấu giá, đổi đất, thế chấp, phá sản trên UI (77/77 test, build đạt, đã chơi ván thật đủ 7 luồng 0 lỗi console — ĐẠT)
-- [ ] 5. Sự kiện, kỹ năng, thẻ mưu kế (Đợt 5A — ĐẠT, đã commit & push; Đợt 5B — hoàn tất code/test/mô phỏng/ảnh ván thật, chờ duyệt, chưa commit)
+- [x] 5. Sự kiện, kỹ năng, thẻ mưu kế (đã duyệt, commit & push `52422bc`)
+- [x] Đợt sửa lỗi 10 mục theo `docs/FEEDBACK.md` + ngưỡng phản hồi đổi đất (build & `test:run` `97/97` đạt; `test:sim` hòa `10,50%` > `10%` — chốt phương án B, hẹn xử lý ở Giai đoạn 7)
 - [ ] 6. Lưu game, chiến dịch, mở khóa (duyệt luật 4 chương trước)
 - [ ] 7. Hoạt ảnh, âm thanh, cân bằng
 
@@ -38,6 +39,7 @@
 - 2026-12-25 - Hộp thoại đấu giá không tự đóng khi người cuối cùng bỏ lượt (chặn toàn bộ lượt kế tiếp ở Lượt 16) - `#btn-pass-bid` (và `#btn-place-bid`, `#btn-send-trade`, `#btn-accept-trade`, `#btn-reject-trade`, `#btn-confirm-bankrupt`) xóa `this.modalRenderSignature = ''` trước khi gọi `onAction`, khiến guard `if (this.modalRenderSignature !== '')` trong `renderPhaseModals` bỏ qua việc xóa `this.modalHost.innerHTML` - bỏ reset `modalRenderSignature` sớm và thêm hàm thuần `shouldClearModalHost(signature, hasContent)` (`src/ui/dialogModels.ts`, `src/ui/hud.ts`) - `tests/dialogModels.test.ts` + chơi lại ván thật qua Edge (`seed: 95`) đến Lượt 25, 0 lỗi.
 - 2026-12-25 - `InvalidStateError` khi đổi giá trong ô đấu giá (`setSelectionRange` trên `<input type="number">`) và hiển thị `-0 tr` / `+0 thẻ` / `còn -88 tr` - `applyBidDraft` gọi `setSelectionRange` không hỗ trợ trên `input[type="number"]`; thẻ chỉ số thế chấp & xác nhận phá sản luôn gắn dấu `-`/`+` kể cả giá trị `0`; dòng gợi ý `buy_decision` vẫn tính `cash - price` khi thiếu tiền - bỏ `setSelectionRange`, hiển thị `0 tr` / `0 thẻ` khi bằng 0 và báo `"Không đủ tiền mua (thiếu X tr)"` (`src/ui/hud.ts`) - chơi lại ván thật qua Edge (`seed: 95`), 0 lỗi console/runtime.
 - 2026-12-26 - Treo ván AI đấu AI ở `busy = true` (kẹt xúc xắc `"Đang đổ..."` hoặc modal `"Đang chờ ... chọn thẻ mưu kế..."`) - `playDiceRollAnimation` và `animatePlayerMove` trong `src/game/BoardScene.ts` chỉ đợi `this.time.addEvent` / `this.tweens` của Phaser mà không có timeout dự phòng; khi tab trình duyệt giảm tốc hoặc tạm ngừng `requestAnimationFrame`, promise hoạt ảnh không resolve khiến `busy` giữ `true` mãi mãi - tách helper chạy đúng 1 lần `createAnimationGuard` (`src/game/animationGuard.ts`) đặt timeout dự phòng (`900ms` cho xúc xắc / vào Trạm kẹt xe, `min(3500ms, path.length * stepMs + 600ms)` cho di chuyển), khi hết hạn thì dừng `timer`/`popTween`/`activeTween` cũ, chốt xúc xắc đúng `finalDice`, chốt quân cờ đúng đích theo `nextState` từ `src/core` qua `placeAllTokens(nextState)` và bỏ qua mọi callback đến muộn (không đổ hay di chuyển hai lần) - `tests/animationGuard.test.ts` (`vi.useFakeTimers()`, kiểm tra timeout gọi cleanup & finish đúng 1 lần, callback muộn bị bỏ qua, xong sớm hủy fallback) + **Thử tay:** mở `npm run dev`, chọn 4 AI Khó bật đủ 3 tính năng (`seed: 100226`), chuyển sang tab khác 5–10 giây giữa lúc AI đang đổ xúc xắc/di chuyển rồi quay lại; ván vẫn tiến bình thường không kẹt `"Đang đổ..."`, quân cờ đứng đúng ô theo Nhật ký (`src/core`), không nhảy lặp hai lần.
+- 2026-12-27 - Đề nghị đổi đất `20 tr` lấy `Quận 12` (`100 tr`) bị báo nhầm `"gần được"` và gợi ý thêm tiền khi AI sợ đối thủ đủ nhóm - `evaluateAiTradeFeedback` (`src/ai/engine.ts`) dùng ngưỡng chênh lệch cố định `Math.max(75, ...)` / `Math.max(70, ...)` thay vì so tỉ lệ với chính ngưỡng AI đồng ý; tách `computeTradeRequiredSurplus` dùng chung với `chooseAiAction` (không đổi quyết định AI), trả thêm `incomingValue`/`outgoingValue` và `myInVal`/`myOutVal` từ `src/ai/valuation.ts`, chỉ báo `"close"` khi đề nghị đạt `>= 85%` ngưỡng đồng ý (`CLOSE_TRADE_THRESHOLD_RATIO = 0.85`), và không gợi ý thêm tiền khi bị chặn vì sợ đối thủ đủ nhóm hoặc đối thủ đang dẫn đầu - `tests/feedbackFixes.test.ts` (mục 5b, 5c, 5d; `17/17` file, `97/97` test và build đạt).
 
 ## Ghi chú cho phiên sau
 - Đã hoàn tất Giai đoạn 1 (`src/data/`, `src/core/`) và Giai đoạn 2 (`src/data/characters.ts`, `src/assets/svgs.ts`, `src/game/layout.ts`, `src/game/BoardScene.ts`, `src/game/controller.ts`, `src/ui/hud.ts`, `src/ui/styles.css`, `tests/layout.test.ts`).
@@ -119,4 +121,20 @@
     - **`npm run test:sim`:** `5/5` file, `9/9` test, `0` lỗi, **exit 0** (`177,78s`).
     - Tổng cộng `21/21` file (`97/97` test) — không xóa hay nới bất kỳ test nào.
   - **Thiết kế lại thẻ người chơi (`src/ui/hud.ts`, `src/ui/styles.css`):** thoại AI chuyển sang bong bóng nổi (`position: absolute`, tự ẩn sau 4,5s, chiếm `0px` chiều cao), đất sở hữu thu thành ô màu vuông `31×23px` (có số ô / icon bến-tiện ích, số nhà/chấm cao ốc, gạch sọc đỏ khi thế chấp, di chuột xem tên đầy đủ + trạng thái), không cuộn dọc kể cả khi có đủ thoại + kỹ năng + 3 thẻ mưu kế + nợ hoãn + 10–28 ô đất.
-  - **Kiểm tra:** `npm run build` đạt, `npm run test:run` đạt (`16/16`, exit 0), `npm run test:sim` đạt (`5/5`, exit 0). Chờ duyệt (chưa commit).
+  - **Kiểm tra:** `npm run build` đạt, `npm run test:run` đạt (`16/16`, exit 0), `npm run test:sim` đạt (`5/5`, exit 0). Đã commit & push (`52422bc`).
+- **Đợt sửa lỗi 10 mục theo `docs/FEEDBACK.md` + ngưỡng phản hồi đổi đất (đã duyệt, commit & push):**
+  1. **Ô nhập số (Đấu giá, Đổi đất):** cập nhật preview & nút submit tại chỗ trong `src/ui/hud.ts` (không thay `innerHTML` trên `input`/`change`) → không mất cú click đầu. Helper `computeAuctionBidValidation` (`src/ui/dialogModels.ts`).
+  2. **Tốc độ `1×/2×/4×` & bỏ qua hoạt ảnh:** nút điều khiển trên `side-header` phải, truyền vào `BoardScene.setPlaybackOptions` và co dãn delay AI (`src/game/controller.ts`).
+  3. **Qua Xuất phát chọn thẻ mưu kế TRƯỚC khi xử lý ô dừng (`src/core/{types,helpers,bankruptcy,rules}.ts`):** thêm `pendingLandingAfterTactic` và `maybePauseForTacticOrResolveLanding` (có thể dùng ngay thẻ vừa nhận ở ô đích).
+  4. **Kỹ năng chủ động có xem trước & xác nhận:** `renderSkillConfirmModal` hiện ô đích, tiền thuê/giảm giá/tiền thưởng, hồi 8 vòng trước khi gọi `use_active_skill`.
+  5. **AI từ chối đổi đất:** thêm `evaluateAiTradeFeedback` (`src/ai/engine.ts`) dùng chung `computeTradeRequiredSurplus` với `chooseAiAction` (không đổi quyết định AI); giữ nguyên modal & draft của người chơi, hiện câu thoại + badge `GẦN ĐƯỢC` (chỉ khi đạt `>= 85%` ngưỡng AI đồng ý) / `CÒN XA` và gợi ý **không chứa con số**; nếu AI từ chối vì sợ đối thủ đủ nhóm / đối thủ đang dẫn đầu thì không gợi ý thêm tiền (test mục 5, 5b, 5c, 5d).
+  6. **Tên ngắn trên thẻ người chơi:** `getShortTileName` (`src/ui/dialogModels.ts`), hiển thị chip tên ngắn gọn khi `≤ 15` ô (trên `15` ô tự thu về swatch màu để không bao giờ cuộn dọc).
+  7. **Đấu giá / Thẻ bài / Nút Đóng / `"Giữ nguyên"`:** hiện thoại AI trực tiếp trong `renderAuctionModal`; tự đóng thẻ Cơ hội/Khí vận khi sang lượt mới (`shouldAutoCloseCardOnTurnChange`); bỏ nút `Đóng` thừa trong `renderAssetModal`; tách dòng `Di chuyển đúng X bước` để `"Giữ nguyên"` không rớt dòng.
+  8. **Nhãn `THẾ CHẤP` (`TC`):** thêm `getMortgagedBadgeRect` (`src/game/layout.ts`, kiểm tra `tile?.kind === 'property'`) đặt gọn trên dải màu hoặc mép ngoài cạnh kẹp chủ sở hữu — test hình học đủ 40 ô trong `tests/layout.test.ts`.
+  9. **Thoại đúng nhân vật:** thêm `MINH_DIALOGUES` (`src/data/aiProfiles.ts`), truyền `DEFAULT_CHARACTERS[id].id` vào `pickAiDialogue` (`src/ai/dialogue.ts`, `src/game/controller.ts`), và bắt sự kiện phá sản của **mọi** AI (kể cả quá hạn nợ hoãn).
+  10. **Bong bóng thoại không che tên hay thẻ khác:** nới khe dọc giữa `side-header` / 2 thẻ lên `28px`, đặt `.ai-speech-bubble` tại `top: -25px; height: 22px`.
+  - **Kết quả kiểm tra sau đợt sửa:**
+    - `npm run build`: **đạt**.
+    - `npm run test:run`: **`17/17` file, `97/97` test, exit 0** (`15,44s`, gồm `tests/feedbackFixes.test.ts` với mục 5b/5c/5d & test `getMortgagedBadgeRect` trong `tests/layout.test.ts`).
+    - `npm run test:sim` (do mục 3 đổi luật — **đã chọn phương án B**, giữ nguyên luật/AI và KHÔNG nới ngưỡng): **`4/5` file đạt, đang fail `1` assertion** — `fullBalanceSimulation.test.ts` (`seed 20260555`) hòa **`10,50%` (`105/1000`) > `10%`**, hẹn xử lý ở **Giai đoạn 7 (Cân bằng)**. Các chỉ số khác đều đạt: lỗi `0`; 4 nhân vật Minh **`27,04%`**, Cô Sáu **`23,02%`**, Chú Tư **`26,59%`**, Anh Bảy **`23,35%`**; 2 Khó vs 2 Thường **`58,28%`** (hòa `3,40%`); 2 Khó vs 2 Dễ **`90,66%`** (hòa `0,40%`).
+  - Đã commit & push; chưa làm Giai đoạn 6.

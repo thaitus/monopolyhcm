@@ -62,6 +62,15 @@ export interface PendingTacticOfferState {
   options: TacticCardId[];
 }
 
+export interface PendingLandingAfterTacticState {
+  playerId: number;
+  diceTotal: number;
+  stationMultiplier?: number;
+  utilityMultiplierOverride?: number;
+  rollUtilityDice?: boolean;
+  depth: number;
+}
+
 export interface PlayerState {
   id: number;
   name: string;
@@ -203,6 +212,7 @@ export interface GameState {
   pendingStepAdjust: PendingStepAdjustState | null;
   pendingRentDecision: PendingRentDecisionState | null;
   pendingTacticOffer: PendingTacticOfferState | null;
+  pendingLandingAfterTactic: PendingLandingAfterTacticState | null;
   winnerId: number | null;
   log: GameLogEntry[];
 }

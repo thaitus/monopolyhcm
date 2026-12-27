@@ -463,6 +463,36 @@ export function getTokenPlacement(
 }
 
 /**
+ * Vị trí nhãn thế chấp nhỏ (`TC`) đặt gọn trên dải màu của ô đất (hoặc dải mép trên/trái của bến xe/tiện ích)
+ * để KHÔNG BAO GIỜ đè lên tên ô, giá tiền hay 1–4 quân cờ.
+ */
+export function getMortgagedBadgeRect(tileIndex: number): Rect {
+  const r = TILE_RECTS[tileIndex];
+  const tile = BOARD_TILES[tileIndex];
+  if (tile?.kind === 'property' && r.bandRect) {
+    // Ô đất thường: đặt gọn trên dải màu nhóm đất (cùng vùng không chứa chữ/giá/quân cờ)
+    const br = r.bandRect;
+    return {
+      x: br.x + (br.w - Math.min(br.w - 2, 24)) / 2,
+      y: br.y + (br.h - Math.min(br.h - 2, 16)) / 2,
+      w: Math.min(br.w - 2, 24),
+      h: Math.min(br.h - 2, 16),
+    };
+  }
+  // Bến/ga/sân bay & tiện ích (không có bandRect): đặt kẹp nhỏ cạnh bên kẹp chủ sở hữu trên mép ngoài
+  if (r.side === 'bottom') {
+    return { x: r.centerX + 14, y: r.y + r.h - 2, w: 22, h: 13 };
+  }
+  if (r.side === 'top') {
+    return { x: r.centerX + 14, y: r.y - 11, w: 22, h: 13 };
+  }
+  if (r.side === 'left') {
+    return { x: r.x - 11, y: r.centerY + 14, w: 13, h: 22 };
+  }
+  return { x: r.x + r.w - 2, y: r.centerY + 14, w: 13, h: 22 };
+}
+
+/**
  * Vị trí kẹp đánh dấu chủ sở hữu nhỏ đặt hẳn ở MÉP NGOÀI (trên viền khung bàn cờ)
  * để hoàn toàn tách biệt với quân cờ, tên ô và giá tiền.
  */

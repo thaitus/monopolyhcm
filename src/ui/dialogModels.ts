@@ -586,3 +586,85 @@ export function shouldClearModalHost(signature: string, hasModalContent: boolean
   return signature !== '' || hasModalContent;
 }
 
+const SHORT_TILE_NAMES: Record<number, string> = {
+  1: 'Củ Chi',
+  3: 'Nhà Bè',
+  5: 'BX M.Đông',
+  6: 'Hóc Môn',
+  8: 'Q.12',
+  9: 'Bình Tân',
+  11: 'Gò Vấp',
+  12: 'Điện lực',
+  13: 'Tân Bình',
+  14: 'Tân Phú',
+  15: 'BX M.Tây',
+  16: 'Q.8',
+  18: 'Q.6',
+  19: 'Chợ Lớn',
+  21: 'B.Thạnh',
+  23: 'P.Nhuận',
+  24: 'Q.10',
+  25: 'Ga SG',
+  26: 'Thảo Điền',
+  27: 'Thủ Thiêm',
+  28: 'Cấp nước',
+  29: 'PMH',
+  31: 'Hồ Rùa',
+  32: 'Bùi Viện',
+  34: 'B.Thành',
+  35: 'SB TSN',
+  37: 'Đ.Khởi',
+  39: 'N.Huệ',
+};
+
+/** Tên ngắn gọn cho chip bất động sản trên thẻ người chơi. */
+export function getShortTileName(tileIndex: number): string {
+  return SHORT_TILE_NAMES[tileIndex] ?? BOARD_TILES[tileIndex]?.name ?? `#${tileIndex}`;
+}
+
+/** Tính trạng thái hợp lệ cho ô nhập giá đấu (dùng cập nhật tại chỗ, không thay innerHTML). */
+export function computeAuctionBidValidation(
+  minBid: number,
+  listedPrice: number,
+  playerCash: number,
+  rawValue: number,
+): {
+  bid: number;
+  valid: boolean;
+  priceDiff: number;
+  cashAfter: number;
+  errorText: string | null;
+} {
+  const bid = Number.isFinite(rawValue) ? Math.floor(rawValue) : minBid;
+  const isInt = Number.isFinite(rawValue) && Number.isInteger(rawValue);
+  const valid = isInt && bid >= minBid && bid <= playerCash;
+  let errorText: string | null = null;
+  if (!valid) {
+    if (playerCash < minBid) {
+      errorText = `Bạn chỉ có ${playerCash.toLocaleString('vi-VN')} tr, không đủ mức tối thiểu ${minBid} tr.`;
+    } else if (bid < minBid) {
+      errorText = `Giá đặt tối thiểu là ${minBid} tr.`;
+    } else if (bid > playerCash) {
+      errorText = `Giá đặt ${bid} tr vượt quá tiền mặt ${playerCash.toLocaleString('vi-VN')} tr.`;
+    } else {
+      errorText = 'Giá đặt phải là số nguyên dương.';
+    }
+  }
+  return {
+    bid,
+    valid,
+    priceDiff: bid - listedPrice,
+    cashAfter: playerCash - bid,
+    errorText,
+  };
+}
+
+/** Thẻ Cơ hội / Khí vận tự động đóng khi sang lượt mới mà không rút thẻ mới. */
+export function shouldAutoCloseCardOnTurnChange(
+  prevTurn: number,
+  nextTurn: number,
+  drewNewCard: boolean,
+): boolean {
+  return nextTurn !== prevTurn && !drewNewCard;
+}
+

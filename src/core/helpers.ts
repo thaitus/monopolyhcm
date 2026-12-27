@@ -69,6 +69,9 @@ export function cloneState(state: GameState): GameState {
           options: state.pendingTacticOffer.options.slice(),
         }
       : null,
+    pendingLandingAfterTactic: state.pendingLandingAfterTactic
+      ? { ...state.pendingLandingAfterTactic }
+      : null,
     log: state.log.slice(),
   };
 }

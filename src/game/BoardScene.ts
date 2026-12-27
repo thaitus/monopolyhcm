@@ -23,6 +23,7 @@ import {
   TILE_RECTS,
   getJailTokenPlacement,
   getJailZoneRects,
+  getMortgagedBadgeRect,
   getMovePath,
   getOwnerMarkerRect,
   getTileZones,
@@ -245,6 +246,8 @@ export class BoardScene extends Phaser.Scene {
   private hoveredTileIndex: number | null = null;
   private texturesReady = false;
   private animatingTokens = false;
+  private speedMultiplier: 1 | 2 | 4 = 1;
+  private skipAnimations = false;
 
   constructor(callbacks: BoardSceneCallbacks) {
     super({ key: 'BoardScene' });
@@ -313,6 +316,11 @@ export class BoardScene extends Phaser.Scene {
     this.redrawHighlights();
   }
 
+  setPlaybackOptions(speedMultiplier: 1 | 2 | 4, skipAnimations: boolean): void {
+    this.speedMultiplier = speedMultiplier;
+    this.skipAnimations = skipAnimations;
+  }
+
   setCanRoll(canRoll: boolean): void {
     if (this.canRoll === canRoll) return;
     this.canRoll = canRoll;
@@ -349,7 +357,11 @@ export class BoardScene extends Phaser.Scene {
 
     if (nextState.lastDice) {
       this.lastDiceIdle = false;
-      await this.playDiceRollAnimation(nextState.lastDice);
+      if (this.skipAnimations) {
+        this.renderDiceValues(nextState.lastDice[0], nextState.lastDice[1], nextState.lastDice[0] === nextState.lastDice[1]);
+      } else {
+        await this.playDiceRollAnimation(nextState.lastDice);
+      }
     }
 
     const fromPos = prevState.players[movedPlayerId]?.position ?? 0;
@@ -357,7 +369,7 @@ export class BoardScene extends Phaser.Scene {
     const sentToJail =
       !prevState.players[movedPlayerId]?.inJail && nextState.players[movedPlayerId]?.inJail;
 
-    if (fromPos !== toPos && this.texturesReady) {
+    if (fromPos !== toPos && this.texturesReady && !this.skipAnimations) {
       await this.animatePlayerMove(movedPlayerId, fromPos, toPos, sentToJail);
     }
 
@@ -379,7 +391,7 @@ export class BoardScene extends Phaser.Scene {
     const sentToJail =
       !prevState.players[movedPlayerId]?.inJail && nextState.players[movedPlayerId]?.inJail;
 
-    if (fromPos !== toPos && this.texturesReady) {
+    if (fromPos !== toPos && this.texturesReady && !this.skipAnimations) {
       await this.animatePlayerMove(movedPlayerId, fromPos, toPos, sentToJail);
     }
 
@@ -1074,9 +1086,14 @@ export class BoardScene extends Phaser.Scene {
       let timer: Phaser.Time.TimerEvent | null = null;
       let popTween: Phaser.Tweens.Tween | null = null;
 
+      const speed = this.speedMultiplier;
+      const tickDelay = Math.max(12, Math.round(48 / speed));
+      const popDuration = Math.max(45, Math.round(180 / speed));
+      const fallbackMs = Math.max(250, Math.round(900 / speed));
+
       const guard = createAnimationGuard(
         () => resolve(),
-        900,
+        fallbackMs,
         () => {
           timer?.remove();
           popTween?.stop();
@@ -1093,7 +1110,7 @@ export class BoardScene extends Phaser.Scene {
       );
 
       timer = this.time.addEvent({
-        delay: 48,
+        delay: tickDelay,
         repeat: maxTicks,
         callback: () => {
           if (guard.isFinished()) return;
@@ -1117,7 +1134,7 @@ export class BoardScene extends Phaser.Scene {
             popTween = this.tweens.add({
               targets: [d1View.container, d2View.container],
               scale: { from: 1.2, to: 1 },
-              duration: 180,
+              duration: popDuration,
               ease: 'Back.Out',
               onComplete: () => guard.finish(),
             });
@@ -1194,18 +1211,23 @@ export class BoardScene extends Phaser.Scene {
         .setDepth(6);
       markText.setData('dynamicOverlay', true);
 
-      // Nếu đang thế chấp -> phủ mờ + nhãn THẾ CHẤP
+      // Nếu đang thế chấp -> phủ mờ viền nhẹ + nhãn `TC` gọn ở dải màu/mép ngoài (KHÔNG đè tên, giá hay quân cờ!)
       if (prop.mortgaged) {
-        this.tileOverlayGraphics.fillStyle(0x2b2d42, 0.42);
+        this.tileOverlayGraphics.fillStyle(0x2b2d42, 0.24);
         this.tileOverlayGraphics.fillRect(rect.x + 2, rect.y + 2, rect.w - 4, rect.h - 4);
+        const mortRect = getMortgagedBadgeRect(tile.index);
+        this.tileOverlayGraphics.fillStyle(0xdc2626, 1);
+        this.tileOverlayGraphics.fillRoundedRect(mortRect.x, mortRect.y, mortRect.w, mortRect.h, 3);
+        this.tileOverlayGraphics.lineStyle(1.4, 0xfef08a, 1);
+        this.tileOverlayGraphics.strokeRoundedRect(mortRect.x, mortRect.y, mortRect.w, mortRect.h, 3);
+
         const tag = this.add
-          .text(rect.centerX, rect.centerY, 'THẾ CHẤP', {
+          .text(mortRect.x + mortRect.w / 2, mortRect.y + mortRect.h / 2 + 0.5, 'TC', {
             fontFamily: FONT_BODY,
-            fontSize: '11px',
+            fontSize: '9px',
             fontStyle: 'bold',
             color: '#FEF08A',
-            backgroundColor: '#DC2626',
-            padding: { x: 4, y: 2 },
+            padding: { top: 1, bottom: 1 },
           })
           .setOrigin(0.5)
           .setResolution(TEXT_RESOLUTION)
@@ -1425,11 +1447,14 @@ export class BoardScene extends Phaser.Scene {
       const startX = container.x;
       const startY = container.y;
       const dest = getJailTokenPlacement(0, 1, true);
+      const speed = this.speedMultiplier;
+      const jailDur = Math.max(80, Math.round(420 / speed));
+      const jailFallback = Math.max(250, Math.round(900 / speed));
       return new Promise((resolve) => {
         let activeTween: Phaser.Tweens.Tween | null = null;
         const guard = createAnimationGuard(
           () => resolve(),
-          900,
+          jailFallback,
           () => {
             activeTween?.stop();
             container.x = dest.x;
@@ -1444,7 +1469,7 @@ export class BoardScene extends Phaser.Scene {
         activeTween = this.tweens.addCounter({
           from: 0,
           to: 1,
-          duration: 420,
+          duration: jailDur,
           ease: 'Cubic.Out',
           onUpdate: (tween) => {
             if (guard.isFinished()) return;
@@ -1464,8 +1489,9 @@ export class BoardScene extends Phaser.Scene {
       return Promise.resolve();
     }
 
-    const stepMs = path.length > 12 ? 75 : 125;
-    const maxDurationMs = Math.min(3500, path.length * stepMs + 600);
+    const baseStepMs = path.length > 12 ? 75 : 125;
+    const stepMs = Math.max(18, Math.round(baseStepMs / this.speedMultiplier));
+    const maxDurationMs = Math.max(300, Math.min(3500, path.length * stepMs + Math.round(600 / this.speedMultiplier)));
 
     return new Promise((resolve) => {
       const finalDest = getTokenPlacement(path[path.length - 1], 0, 1, false);

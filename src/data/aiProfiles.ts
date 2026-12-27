@@ -461,3 +461,60 @@ export const AI_DIALOGUES: Record<AiPersonalityId, Record<AiDialogueTrigger, rea
     ],
   },
 };
+
+export const MINH_DIALOGUES: Record<AiDialogueTrigger, readonly AiDialogueLine[]> = {
+  roll: [
+    { text: 'Đổ phát coi vận đỏ ghé hẻm nào nè!', expression: 'happy' },
+    { text: 'Ra số đẹp để săn đất sớm thôi!', expression: 'excited' },
+  ],
+  buy: [
+    { text: 'Chốt lẹ mảnh này, tiềm năng quá trời!', expression: 'happy' },
+    { text: 'Thêm sổ hồng mới cho Minh Sài Gòn!', expression: 'smug' },
+  ],
+  decline: [
+    { text: 'Minh bỏ qua lô này, giữ vốn đi tiếp.', expression: 'neutral' },
+  ],
+  auction_bid: [
+    { text: 'Minh theo giá này luôn!', expression: 'smug' },
+    { text: 'Nhích nhẹ thêm chút, mảnh này ngon lắm!', expression: 'excited' },
+  ],
+  auction_win: [
+    { text: 'Hốt được lô ngon giá hời rồi!', expression: 'excited' },
+  ],
+  build: [
+    { text: 'Lên nhà mới cho khu phố sáng đèn!', expression: 'happy' },
+  ],
+  mortgage: [
+    { text: 'Cầm tạm xoay vòng vốn chút thôi.', expression: 'worried' },
+  ],
+  rent_paid: [
+    { text: 'Ui chà, tiền thuê hơi căng nha!', expression: 'worried' },
+  ],
+  rent_received: [
+    { text: 'Cảm ơn nha, mở hàng mát tay ghê!', expression: 'happy' },
+  ],
+  jail_stay: [
+    { text: 'Kẹt xe quá trời, ngồi chờ thông đường vậy.', expression: 'neutral' },
+  ],
+  jail_leave: [
+    { text: 'Thoát kẹt rồi, chạy tiếp thôi!', expression: 'happy' },
+  ],
+  trade_propose: [
+    { text: 'Minh có kèo trao đổi này khá hợp lý nè!', expression: 'happy' },
+  ],
+  trade_accept: [
+    { text: 'Kèo ngon, Minh chốt luôn!', expression: 'excited' },
+  ],
+  trade_reject: [
+    { text: 'Kèo này chưa ổn đâu, Minh chưa đổi được.', expression: 'smug' },
+  ],
+  skill: [
+    { text: 'Bắt xe buýt nhanh, đi tắt cho lẹ!', expression: 'excited' },
+  ],
+  bankrupt: [
+    { text: 'Hết vốn thật rồi... Minh xin dừng cuộc chơi nha!', expression: 'worried' },
+  ],
+  win: [
+    { text: 'Minh Sài Gòn chính thức thành Trùm Phố rồi!', expression: 'excited' },
+  ],
+};

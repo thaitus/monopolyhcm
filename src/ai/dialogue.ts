@@ -1,8 +1,10 @@
 import {
   AI_DIALOGUES,
+  MINH_DIALOGUES,
   type AiDialogueLine,
   type AiDialogueTrigger,
   type AiPersonalityId,
+  type CharacterSkillId,
 } from '../data';
 import { nextInt, type GameAction, type GameState, type RngState } from '../core';
 
@@ -10,8 +12,12 @@ export function pickAiDialogue(
   personality: AiPersonalityId,
   trigger: AiDialogueTrigger,
   rng: RngState,
+  characterId?: CharacterSkillId | string | null,
 ): { line: AiDialogueLine; rng: RngState } {
-  const pool = AI_DIALOGUES[personality][trigger];
+  const pool =
+    characterId === 'player_main'
+      ? MINH_DIALOGUES[trigger]
+      : AI_DIALOGUES[personality][trigger];
   if (!pool || pool.length === 0) {
     return {
       line: { text: '...', expression: 'neutral' },

@@ -171,7 +171,7 @@ describe('Đợt 5B: Sự kiện thành phố và Thẻ mưu kế', () => {
     const seed = findSeedWithRoll((d, dbl) => !dbl && d[0] + d[1] === 5);
     let state = makeGame({ seed, tacticsEnabled: true });
     state.players[0].position = 37; // +5 -> #2 Khí vận (qua Xuất phát)
-    state.decks.fate = ['fate_01', ...state.decks.fate.filter((id) => id !== 'fate_01')];
+    state.decks.fate = ['fate_02', ...state.decks.fate.filter((id) => id !== 'fate_02')];
     const rolled = applyAction(state, 0, { type: 'roll_dice' });
     expect(rolled.ok).toBe(true);
     state = rolled.state;
