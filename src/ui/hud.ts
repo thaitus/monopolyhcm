@@ -11,7 +11,6 @@ import {
   type AiExpression,
   type AiPersonalityId,
   type CharacterConfig,
-  type CharacterSkillId,
   type TacticCardId,
   type TileConfig,
 } from '../data';
@@ -23,10 +22,13 @@ import {
   canMortgageTile,
   canSellBuildingOnTile,
   canUnmortgageTile,
+  characterIdToAiPersonality,
   countOwnedStationsAndUtilities,
+  createDefaultSeatDrafts,
   findNearestTileIndex,
   getActiveCityEventInfo,
   getCardById,
+  getCharacterConfigById,
   getChuTuActiveSkillCash,
   getDecisionPlayerId,
   getEffectiveBuildCost,
@@ -43,15 +45,20 @@ import {
   getUpcomingCityEventInfo,
   isPropertyTile,
   isPurchasableTile,
+  swapSeatCharacter,
   validatePayDeferredDebt,
   validateUseActiveSkill,
+  type CharacterId,
   type GameAction,
   type GameLogEntry,
   type GameState,
+  type SavedSeatConfig,
+  type SeatSetupDraft,
   type TradeOffer,
 } from '../core';
 import { getCharacterPortraitSrc } from '../assets/portraits';
 import { CARD_SLOT_RECT } from '../game/layout';
+import type { SaveSlotEntry, SaveSlotId } from './storage';
 import {
   buildAssetSummary,
   buildAuctionViewModel,
@@ -85,7 +92,7 @@ export interface AiSpeechState {
 export interface StartGamePayload {
   names: string[];
   seed: number;
-  slots: AiSlotConfig[];
+  slots: SavedSeatConfig[];
   skillsEnabled: boolean;
   eventsEnabled: boolean;
   tacticsEnabled: boolean;
@@ -93,6 +100,7 @@ export interface StartGamePayload {
 
 export interface HudCallbacks {
   onStartGame: (payload: StartGamePayload) => void;
+  onResumeSetupCancel: () => void;
   onAction: (playerId: number, action: GameAction) => void;
   onSelectTile: (tileIndex: number | null) => void;
   onNewGameRequest: () => void;
@@ -100,6 +108,13 @@ export interface HudCallbacks {
   onSpeedChange: (speed: 1 | 2 | 4) => void;
   onSkipAnimationsChange: (skip: boolean) => void;
   onClearTradeFeedback: () => void;
+  onListSaveSlots: () => SaveSlotEntry[];
+  onSaveToSlot: (slotId: 1 | 2 | 3) => { ok: true } | { ok: false; error: string };
+  onLoadFromSlot: (slotId: SaveSlotId) => { ok: true } | { ok: false; error: string };
+  onDeleteSaveSlot: (slotId: SaveSlotId) => { ok: true } | { ok: false; error: string };
+  onExportCurrentSave: () => { ok: true } | { ok: false; error: string };
+  onExportSlotSave: (slotId: SaveSlotId) => { ok: true } | { ok: false; error: string };
+  onImportSaveFile: (file: File) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 function escapeHtml(text: string): string {
@@ -132,8 +147,9 @@ export class HudOverlay {
   private root: HTMLElement;
   private callbacks: HudCallbacks;
   private characters: readonly CharacterConfig[] = DEFAULT_CHARACTERS;
-  private avatarUris: string[];
-  private expressionAvatarUris: Record<AiExpression, string>[];
+  private catalogPortraits: Record<string, string> = {};
+  private avatarUris: string[] = [];
+  private expressionAvatarUris: Record<AiExpression, string>[] = [];
 
   private leftPlayersHost!: HTMLElement;
   private rightPlayersHost!: HTMLElement;
@@ -155,6 +171,17 @@ export class HudOverlay {
   private skillConfirmOpen = false;
   private bankruptcyConfirmOpen = false;
   private setupOpen = false;
+  private setupCanCancel = false;
+  private setupSeats: SeatSetupDraft[] = createDefaultSeatDrafts();
+  private setupSkillsEnabled = true;
+  private setupEventsEnabled = true;
+  private setupTacticsEnabled = true;
+  private setupSeed = Math.floor(100000 + Math.random() * 899999);
+  private setupAdvancedOpen = false;
+  private saveModalOpen = false;
+  private saveModalFromSetup = false;
+  private saveModalFeedback: { kind: 'success' | 'error'; message: string } | null = null;
+  private onSaveModalClosed: (() => void) | null = null;
   private modalRenderSignature = '';
   private lastSpeechMap: Record<number, AiSpeechState | undefined> = {};
   private lastSpeedMultiplier: 1 | 2 | 4 = 1;
@@ -169,6 +196,15 @@ export class HudOverlay {
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
     this.callbacks = callbacks;
+    for (const c of DEFAULT_CHARACTERS) {
+      this.catalogPortraits[c.id] = getCharacterPortraitSrc(c, 256, 'neutral');
+    }
+    this.setPlayerCharacters(DEFAULT_CHARACTERS);
+    this.buildShell();
+  }
+
+  setPlayerCharacters(characters: readonly CharacterConfig[]): void {
+    this.characters = characters;
     const expressions: AiExpression[] = ['neutral', 'happy', 'smug', 'worried', 'angry', 'excited'];
     this.expressionAvatarUris = this.characters.map((c) => {
       const map = {} as Record<AiExpression, string>;
@@ -178,7 +214,40 @@ export class HudOverlay {
       return map;
     });
     this.avatarUris = this.expressionAvatarUris.map((m) => m.neutral);
-    this.buildShell();
+    this.lastLogLength = -1;
+  }
+
+  isSaveModalOpen(): boolean {
+    return this.saveModalOpen;
+  }
+
+  isBlockingModalOpen(): boolean {
+    return (
+      this.setupOpen ||
+      this.saveModalOpen ||
+      this.assetModalOpen ||
+      this.tradeModalOpen ||
+      this.skillConfirmOpen ||
+      this.bankruptcyConfirmOpen
+    );
+  }
+
+  closeAllOverlaysForLoadedGame(): void {
+    this.setupOpen = false;
+    this.saveModalOpen = false;
+    this.saveModalFromSetup = false;
+    this.saveModalFeedback = null;
+    this.assetModalOpen = false;
+    this.tradeModalOpen = false;
+    this.tradeDraft = null;
+    this.tradeFeedback = null;
+    this.skillConfirmOpen = false;
+    this.bankruptcyConfirmOpen = false;
+    this.modalRenderSignature = '';
+    this.modalHost.innerHTML = '';
+    this.drawerHost.innerHTML = '';
+    this.toastHost.innerHTML = '';
+    this.lastLogLength = -1;
   }
 
   private buildShell(): void {
@@ -224,55 +293,132 @@ export class HudOverlay {
     this.toastHost = this.root.querySelector('#hud-toast-host')!;
   }
 
-  showSetupModal(): void {
+  showSetupModal(canCancelToMatch = false): void {
     this.setupOpen = true;
+    this.setupCanCancel = canCancelToMatch;
+    this.saveModalOpen = false;
+    this.saveModalFromSetup = false;
     this.assetModalOpen = false;
     this.tradeModalOpen = false;
     this.tradeDraft = null;
     this.bankruptcyConfirmOpen = false;
     this.modalRenderSignature = 'setup';
-    const defaultSeed = Math.floor(100000 + Math.random() * 899999);
-    const defaultPersonalities: AiPersonalityId[] = ['co_sau', 'co_sau', 'chu_tu', 'anh_bay'];
-    const cardsHtml = this.characters
-      .map(
-        (ch, idx) => {
-          const sk = CHARACTER_SKILLS[ch.id as CharacterSkillId];
-          return `
-          <div class="setup-player">
-            <img src="${this.avatarUris[idx]}" alt="${escapeHtml(ch.defaultName)}" style="background:${ch.accentColor};" />
+    this.setupSeed = Math.floor(100000 + Math.random() * 899999);
+    this.renderSetupModalContents();
+  }
+
+  private captureSetupFormDraft(): void {
+    this.setupSeats = this.setupSeats.map((seat, idx) => {
+      const nameInput = this.modalHost.querySelector<HTMLInputElement>(`#player-name-${idx}`);
+      const typeSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-type-${idx}`);
+      const diffSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-diff-${idx}`);
+      return {
+        characterId: seat.characterId,
+        name: nameInput ? nameInput.value : seat.name,
+        isAi: typeSel ? typeSel.value === 'ai' : seat.isAi,
+        difficulty: (diffSel?.value as AiDifficulty) ?? seat.difficulty,
+      };
+    });
+    const skillsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-skills-toggle');
+    const eventsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-events-toggle');
+    const tacticsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-tactics-toggle');
+    const seedInput = this.modalHost.querySelector<HTMLInputElement>('#setup-seed-input');
+    const advDetails = this.modalHost.querySelector<HTMLDetailsElement>('#setup-advanced-details');
+    if (skillsToggle) this.setupSkillsEnabled = skillsToggle.checked;
+    if (eventsToggle) this.setupEventsEnabled = eventsToggle.checked;
+    if (tacticsToggle) this.setupTacticsEnabled = tacticsToggle.checked;
+    if (seedInput) {
+      const parsed = Number(seedInput.value);
+      if (Number.isFinite(parsed)) {
+        this.setupSeed = Math.floor(Math.abs(parsed));
+      }
+    }
+    if (advDetails) this.setupAdvancedOpen = advDetails.open;
+  }
+
+  private renderSetupModalContents(): void {
+    const slots = this.callbacks.onListSaveSlots();
+    const autoSlot = slots.find((s) => s.slotId === 'auto');
+    let resumeBannerHtml = '';
+    if (autoSlot?.status === 'ready' && autoSlot.save) {
+      const sum = autoSlot.save.summary;
+      const ch = getCharacterConfigById(sum.humanCharacterId);
+      const nameLabel =
+        sum.humanName === ch.defaultName
+          ? `<strong>${escapeHtml(sum.humanName)}</strong>`
+          : `<strong>${escapeHtml(sum.humanName)}</strong> (${escapeHtml(ch.defaultName)})`;
+      resumeBannerHtml = `
+        <div class="setup-resume-bar">
+          <div class="setup-resume-info">
+            <img src="${this.catalogPortraits[ch.id] ?? ''}" alt="${escapeHtml(ch.defaultName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
+            <div>
+              <div class="setup-resume-title">Đang có ván tự động lưu • Vòng ${sum.round}, Lượt ${sum.turn}</div>
+              <div class="setup-resume-sub">${nameLabel} • Tiền mặt: ${formatMoney(sum.humanCash)} • Tài sản: ${formatMoney(sum.humanNetWorth)}</div>
+            </div>
+          </div>
+          <button class="btn btn-primary" id="btn-resume-autosave" type="button">▶️ Tiếp tục chơi</button>
+        </div>
+      `;
+    }
+
+    const cardsHtml = this.setupSeats
+      .map((seat, idx) => {
+        const ch = getCharacterConfigById(seat.characterId);
+        const sk = CHARACTER_SKILLS[seat.characterId];
+        const charOptionsHtml = DEFAULT_CHARACTERS.map(
+          (opt) =>
+            `<option value="${opt.id}" ${opt.id === seat.characterId ? 'selected' : ''}>${escapeHtml(opt.defaultName)} — ${escapeHtml(opt.roleTitle)}</option>`,
+        ).join('');
+
+        return `
+          <div class="setup-player" style="border-color:${seat.isAi ? '#cbd5e1' : ch.color};">
+            <img src="${this.catalogPortraits[ch.id] ?? ''}" alt="${escapeHtml(ch.defaultName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
             <div class="setup-input-group">
-              <label for="player-name-${idx}">Người chơi ${idx + 1} • ${escapeHtml(ch.roleTitle)}</label>
-              <input
-                class="text-input"
-                id="player-name-${idx}"
-                type="text"
-                maxlength="22"
-                value="${escapeHtml(ch.defaultName)}"
-              />
+              <div class="setup-seat-head">
+                <label for="player-char-${idx}">Ghế ${idx + 1}${idx === 0 ? ' (Đi đầu)' : ''}</label>
+                <span class="setup-owner-tag" style="background:${ch.color};">${escapeHtml(ch.ownerMark)}</span>
+              </div>
+              <select class="setup-char-select" id="player-char-${idx}" aria-label="Nhân vật ghế ${idx + 1}">
+                ${charOptionsHtml}
+              </select>
               <div class="setup-ai-controls">
+                <input
+                  class="text-input setup-name-compact"
+                  id="player-name-${idx}"
+                  type="text"
+                  maxlength="22"
+                  placeholder="Tên hiển thị"
+                  value="${escapeHtml(seat.name)}"
+                />
                 <select class="setup-ai-select" id="player-type-${idx}">
-                  <option value="human" ${idx === 0 ? 'selected' : ''}>Người chơi</option>
-                  <option value="ai" ${idx > 0 ? 'selected' : ''}>AI (${escapeHtml(defaultPersonalities[idx] === 'co_sau' ? 'Cô Sáu' : defaultPersonalities[idx] === 'chu_tu' ? 'Chú Tư' : 'Anh Bảy')})</option>
+                  <option value="human" ${!seat.isAi ? 'selected' : ''}>Người chơi</option>
+                  <option value="ai" ${seat.isAi ? 'selected' : ''}>AI</option>
                 </select>
-                <select class="setup-ai-select" id="player-diff-${idx}" ${idx === 0 ? 'disabled' : ''}>
-                  <option value="easy">Dễ</option>
-                  <option value="normal" selected>Thường</option>
-                  <option value="hard">Khó</option>
+                <select class="setup-ai-select" id="player-diff-${idx}" ${!seat.isAi ? 'disabled' : ''}>
+                  <option value="easy" ${seat.difficulty === 'easy' ? 'selected' : ''}>Dễ</option>
+                  <option value="normal" ${seat.difficulty === 'normal' ? 'selected' : ''}>Thường</option>
+                  <option value="hard" ${seat.difficulty === 'hard' ? 'selected' : ''}>Khó</option>
                 </select>
               </div>
               ${sk ? `<div class="setup-skill-hint"><strong>${escapeHtml(sk.passiveName)}:</strong> ${escapeHtml(sk.passiveDescription)}<br/><strong>${escapeHtml(sk.activeName)}:</strong> ${escapeHtml(sk.activeDescription)}</div>` : ''}
             </div>
           </div>
         `;
-        },
-      )
+      })
       .join('');
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
-        <div class="modal-card wide">
-          <h1 class="modal-title">🏙️ Trùm Phố Sài Gòn</h1>
-          <p class="modal-subtitle">1 người chơi đấu 3 AI (hoặc tùy chỉnh người / AI)</p>
+        <div class="modal-card xl setup-modal-card">
+          <div class="setup-modal-head">
+            <div>
+              <h1 class="modal-title" style="text-align:left;margin:0;">🏙️ Trùm Phố Sài Gòn</h1>
+              <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Chọn nhân vật tự do cho từng ghế • 1 người chơi đấu 3 AI (hoặc tùy chỉnh)</p>
+            </div>
+            <button class="btn btn-outline btn-sm" id="btn-setup-open-saves" type="button">💾 Lưu / Tải &amp; Nhập file</button>
+          </div>
+
+          ${resumeBannerHtml}
 
           <div class="setup-grid">
             ${cardsHtml}
@@ -280,70 +426,94 @@ export class HudOverlay {
 
           <div class="setup-row setup-toggles-row">
             <label class="setup-toggle-label" for="setup-skills-toggle">
-              <input id="setup-skills-toggle" type="checkbox" checked />
+              <input id="setup-skills-toggle" type="checkbox" ${this.setupSkillsEnabled ? 'checked' : ''} />
               <span>⚡ Kỹ năng nhân vật</span>
             </label>
             <label class="setup-toggle-label" for="setup-events-toggle">
-              <input id="setup-events-toggle" type="checkbox" checked />
+              <input id="setup-events-toggle" type="checkbox" ${this.setupEventsEnabled ? 'checked' : ''} />
               <span>🌆 Sự kiện thành phố</span>
             </label>
             <label class="setup-toggle-label" for="setup-tactics-toggle">
-              <input id="setup-tactics-toggle" type="checkbox" checked />
+              <input id="setup-tactics-toggle" type="checkbox" ${this.setupTacticsEnabled ? 'checked' : ''} />
               <span>🃏 Thẻ mưu kế</span>
             </label>
           </div>
 
-          <div class="setup-row">
-            <span>Mã ngẫu nhiên (Seed):</span>
-            <div style="display:flex; gap:8px; align-items:center;">
-              <input class="text-input" id="setup-seed-input" type="number" value="${defaultSeed}" style="width:160px;" />
-              <button class="btn btn-sm" id="btn-random-seed" type="button">Đổi seed</button>
+          <details class="setup-advanced" id="setup-advanced-details" ${this.setupAdvancedOpen ? 'open' : ''}>
+            <summary>⚙️ Tùy chọn nâng cao (Mã ngẫu nhiên Seed)</summary>
+            <div class="setup-advanced-body">
+              <span>Mã ngẫu nhiên (Seed):</span>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input class="text-input" id="setup-seed-input" type="number" value="${this.setupSeed}" style="width:160px;" />
+                <button class="btn btn-sm" id="btn-random-seed" type="button">Đổi seed</button>
+              </div>
             </div>
-          </div>
+          </details>
 
           <div class="modal-actions">
+            ${this.setupCanCancel ? '<button class="btn btn-outline" id="btn-cancel-setup" type="button">← Quay lại ván đang chơi</button>' : ''}
             <button class="btn btn-success btn-lg" id="btn-start-game" type="button">BẮT ĐẦU CHƠI</button>
           </div>
         </div>
       </div>
     `;
 
-    this.characters.forEach((_, idx) => {
+    this.setupSeats.forEach((_, idx) => {
+      const charSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-char-${idx}`);
       const typeSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-type-${idx}`);
       const diffSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-diff-${idx}`);
+
+      charSel?.addEventListener('change', () => {
+        this.captureSetupFormDraft();
+        const nextCharId = charSel.value as CharacterId;
+        this.setupSeats = swapSeatCharacter(this.setupSeats, idx, nextCharId);
+        this.renderSetupModalContents();
+      });
+
       typeSel?.addEventListener('change', () => {
         if (diffSel) diffSel.disabled = typeSel.value !== 'ai';
+        this.captureSetupFormDraft();
       });
     });
 
     const seedInput = this.modalHost.querySelector<HTMLInputElement>('#setup-seed-input')!;
     this.modalHost.querySelector('#btn-random-seed')?.addEventListener('click', () => {
-      seedInput.value = String(Math.floor(100000 + Math.random() * 899999));
+      this.setupSeed = Math.floor(100000 + Math.random() * 899999);
+      seedInput.value = String(this.setupSeed);
+    });
+
+    this.modalHost.querySelector('#btn-resume-autosave')?.addEventListener('click', () => {
+      const loaded = this.callbacks.onLoadFromSlot('auto');
+      if (!loaded.ok) {
+        this.openSaveModal(true, { kind: 'error', message: loaded.error });
+      }
+    });
+
+    this.modalHost.querySelector('#btn-setup-open-saves')?.addEventListener('click', () => {
+      this.captureSetupFormDraft();
+      this.openSaveModal(true);
+    });
+
+    this.modalHost.querySelector('#btn-cancel-setup')?.addEventListener('click', () => {
+      this.callbacks.onResumeSetupCancel();
     });
 
     this.modalHost.querySelector('#btn-start-game')?.addEventListener('click', () => {
-      const names = this.characters.map((ch, idx) => {
-        const input = this.modalHost.querySelector<HTMLInputElement>(`#player-name-${idx}`);
-        const value = input?.value.trim() ?? '';
-        return value || ch.defaultName;
+      this.captureSetupFormDraft();
+      const names = this.setupSeats.map((seat) => {
+        const trimmed = seat.name.trim();
+        return trimmed || getCharacterConfigById(seat.characterId).defaultName;
       });
-      const slots: AiSlotConfig[] = this.characters.map((_, idx) => {
-        const typeSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-type-${idx}`);
-        const diffSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-diff-${idx}`);
-        return {
-          isAi: typeSel?.value === 'ai',
-          personality: defaultPersonalities[idx],
-          difficulty: (diffSel?.value as AiDifficulty) ?? 'normal',
-        };
-      });
-      const parsedSeed = Number(seedInput.value);
-      const seed = Number.isFinite(parsedSeed) ? Math.floor(Math.abs(parsedSeed)) : defaultSeed;
-      const skillsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-skills-toggle');
-      const eventsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-events-toggle');
-      const tacticsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-tactics-toggle');
-      const skillsEnabled = skillsToggle ? skillsToggle.checked : true;
-      const eventsEnabled = eventsToggle ? eventsToggle.checked : true;
-      const tacticsEnabled = tacticsToggle ? tacticsToggle.checked : true;
+      const slots: SavedSeatConfig[] = this.setupSeats.map((seat) => ({
+        characterId: seat.characterId,
+        isAi: seat.isAi,
+        personality: characterIdToAiPersonality(seat.characterId),
+        difficulty: seat.difficulty,
+      }));
+      const seed = this.setupSeed;
+      const skillsEnabled = this.setupSkillsEnabled;
+      const eventsEnabled = this.setupEventsEnabled;
+      const tacticsEnabled = this.setupTacticsEnabled;
       this.setupOpen = false;
       this.modalRenderSignature = '';
       this.modalHost.innerHTML = '';
@@ -363,6 +533,7 @@ export class HudOverlay {
       aiSpeech?: Record<number, AiSpeechState | undefined>;
       speedMultiplier?: 1 | 2 | 4;
       skipAnimations?: boolean;
+      onSaveModalClosed?: () => void;
       reopenTradeWithFeedback?: { offer: TradeOffer; feedback: TradeFeedbackState | null } | null;
     },
   ): void {
@@ -372,6 +543,7 @@ export class HudOverlay {
     this.lastSpeechMap = speechMap;
     this.lastSpeedMultiplier = options.speedMultiplier ?? 1;
     this.lastSkipAnimations = Boolean(options.skipAnimations);
+    this.onSaveModalClosed = options.onSaveModalClosed ?? null;
     const isAiTurn = decisionPlayerId !== null && Boolean(configs[decisionPlayerId]?.isAi);
     this.lastRenderContext = { state, decisionPlayerId, busy: options.busy, isAiTurn };
 
@@ -492,7 +664,10 @@ export class HudOverlay {
           <span class="meta-pill">Vòng ${state.round}</span>
           <span class="meta-pill" style="background:#f1f5f9;color:#334155;border-color:#cbd5e1;">Lượt ${state.turn}</span>
         </div>
-        <button class="btn btn-sm" id="btn-new-game" type="button">Ván mới</button>
+        <div class="side-header-actions">
+          <button class="btn btn-sm btn-outline" id="btn-open-save" type="button">💾 Lưu / Tải</button>
+          <button class="btn btn-sm" id="btn-new-game" type="button">Ván mới</button>
+        </div>
       </div>
     `;
 
@@ -524,6 +699,9 @@ export class HudOverlay {
       this.renderPlayerCard(state, 2, decisionPlayerId, configs[2], speechMap[2]) +
       this.renderPlayerCard(state, 3, decisionPlayerId, configs[3], speechMap[3]);
 
+    this.leftPlayersHost.querySelector('#btn-open-save')?.addEventListener('click', () => {
+      this.openSaveModal(false);
+    });
     this.leftPlayersHost.querySelector('#btn-new-game')?.addEventListener('click', () => {
       this.callbacks.onNewGameRequest();
     });
@@ -1057,7 +1235,8 @@ export class HudOverlay {
       state.phase === 'trade_response' ||
       state.phase === 'game_over' ||
       this.assetModalOpen ||
-      this.tradeModalOpen
+      this.tradeModalOpen ||
+      this.saveModalOpen
     ) {
       this.drawerHost.innerHTML = '';
       return;
@@ -1265,12 +1444,256 @@ export class HudOverlay {
     return '0 tr';
   }
 
+  private openSaveModal(
+    fromSetup: boolean,
+    initialFeedback: { kind: 'success' | 'error'; message: string } | null = null,
+  ): void {
+    this.saveModalOpen = true;
+    this.saveModalFromSetup = fromSetup;
+    this.saveModalFeedback = initialFeedback;
+    this.assetModalOpen = false;
+    this.tradeModalOpen = false;
+    this.skillConfirmOpen = false;
+    this.bankruptcyConfirmOpen = false;
+    this.modalRenderSignature = 'save_modal';
+    this.drawerHost.innerHTML = '';
+    this.renderSaveModal();
+  }
+
+  private closeSaveModal(): void {
+    const wasFromSetup = this.saveModalFromSetup;
+    this.saveModalOpen = false;
+    this.saveModalFromSetup = false;
+    this.saveModalFeedback = null;
+    this.modalRenderSignature = '';
+    if (wasFromSetup) {
+      this.setupOpen = true;
+      this.modalRenderSignature = 'setup';
+      this.renderSetupModalContents();
+      return;
+    }
+    this.refreshCurrentModal();
+    this.onSaveModalClosed?.();
+  }
+
+  private formatSaveTimestamp(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Không rõ thời gian';
+    return d.toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+
+  private renderSaveModal(): void {
+    const slots = this.callbacks.onListSaveSlots();
+    const canSaveCurrent =
+      !this.saveModalFromSetup &&
+      this.lastRenderContext !== null &&
+      this.lastRenderContext.state.phase !== 'game_over';
+
+    const feedbackHtml = this.saveModalFeedback
+      ? `<div class="save-feedback-banner save-fb-${this.saveModalFeedback.kind}">
+          <span>${this.saveModalFeedback.kind === 'success' ? '✅' : '⚠️'} ${escapeHtml(this.saveModalFeedback.message)}</span>
+        </div>`
+      : '';
+
+    const rowsHtml = slots
+      .map((entry) => {
+        const slotAttr = String(entry.slotId);
+        if (entry.status === 'ready' && entry.save) {
+          const sum = entry.save.summary;
+          const ch = getCharacterConfigById(sum.humanCharacterId);
+          const charSub = sum.humanName === ch.defaultName ? '' : ` (${escapeHtml(ch.defaultName)})`;
+          return `
+            <div class="save-slot-row is-ready ${entry.isAuto ? 'is-auto' : ''}">
+              <div class="save-slot-left">
+                <img class="save-slot-avatar" src="${this.catalogPortraits[ch.id] ?? ''}" alt="${escapeHtml(ch.defaultName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
+                <div class="save-slot-info">
+                  <div class="save-slot-title-row">
+                    <strong>${escapeHtml(entry.title)}</strong>
+                    ${entry.isAuto ? '<span class="save-badge badge-auto">TỰ ĐỘNG</span>' : `<span class="save-badge">v${entry.save.version}</span>`}
+                    <span class="save-slot-time">${escapeHtml(this.formatSaveTimestamp(entry.save.savedAt))}</span>
+                  </div>
+                  <div class="save-slot-meta">
+                    <strong style="color:${ch.color};">${escapeHtml(sum.humanName)}</strong>${charSub} •
+                    Vòng <strong>${sum.round}</strong>, Lượt <strong>${sum.turn}</strong> •
+                    Tiền: <strong class="text-income">${formatMoney(sum.humanCash)}</strong> •
+                    Tài sản: <strong>${formatMoney(sum.humanNetWorth)}</strong> •
+                    Còn ${sum.aliveCount}/${sum.totalPlayers} người
+                  </div>
+                </div>
+              </div>
+              <div class="save-slot-actions">
+                ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-warning btn-sm" data-save-write="${slotAttr}" type="button">💾 Lưu đè</button>` : ''}
+                <button class="btn btn-primary btn-sm" data-save-load="${slotAttr}" type="button">📂 Tải ván</button>
+                <button class="btn btn-outline btn-sm" data-save-export="${slotAttr}" type="button" title="Xuất ô này ra file .json">⬇️ Xuất</button>
+                <button class="btn btn-danger btn-sm" data-save-delete="${slotAttr}" type="button" title="Xóa ô lưu này">🗑️</button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (entry.status === 'corrupted') {
+          return `
+            <div class="save-slot-row is-corrupted">
+              <div class="save-slot-left">
+                <div class="save-slot-empty-icon">⚠️</div>
+                <div class="save-slot-info">
+                  <div class="save-slot-title-row">
+                    <strong>${escapeHtml(entry.title)}</strong>
+                    <span class="save-badge badge-corrupt">LỖI / CŨ</span>
+                  </div>
+                  <div class="save-slot-err">${escapeHtml(entry.error ?? 'Dữ liệu lưu bị hỏng hoặc không đúng phiên bản.')}</div>
+                </div>
+              </div>
+              <div class="save-slot-actions">
+                ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-warning btn-sm" data-save-write="${slotAttr}" type="button">💾 Lưu đè</button>` : ''}
+                <button class="btn btn-danger btn-sm" data-save-delete="${slotAttr}" type="button">🗑️ Xóa lỗi</button>
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="save-slot-row is-empty ${entry.isAuto ? 'is-auto' : ''}">
+            <div class="save-slot-left">
+              <div class="save-slot-empty-icon">${entry.isAuto ? '🔄' : '📁'}</div>
+              <div class="save-slot-info">
+                <div class="save-slot-title-row">
+                  <strong>${escapeHtml(entry.title)}</strong>
+                  <span class="save-badge badge-empty">TRỐNG</span>
+                </div>
+                <div class="save-slot-meta muted">${entry.isAuto ? 'Hệ thống sẽ tự lưu sau mỗi lượt chơi.' : 'Chưa có ván đấu nào trong ô này.'}</div>
+              </div>
+            </div>
+            <div class="save-slot-actions">
+              ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-success btn-sm" data-save-write="${slotAttr}" type="button">💾 Lưu vào đây</button>` : ''}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card xl">
+          <div class="dialog-header-row">
+            <div>
+              <h2 class="modal-title" style="text-align:left;">💾 Lưu &amp; Tải ván đấu</h2>
+              <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Tự động lưu sau mỗi lượt • 3 ô lưu trình duyệt • Xuất &amp; nhập file .json (giữ nguyên chuỗi xúc xắc PRNG)</p>
+            </div>
+            <button class="btn btn-sm" id="btn-close-save-modal" type="button">${this.saveModalFromSetup ? '← Quay lại tạo ván' : 'Đóng'}</button>
+          </div>
+
+          ${feedbackHtml}
+
+          <div class="save-slots-list">${rowsHtml}</div>
+
+          <div class="save-file-bar">
+            <div class="save-file-left">
+              ${!this.saveModalFromSetup ? '<button class="btn btn-outline" id="btn-export-current-save" type="button">⬇️ Xuất ván đang chơi (.json)</button>' : ''}
+              <button class="btn btn-primary" id="btn-trigger-import-save" type="button">⬆️ Nhập file lưu (.json)</button>
+              <input id="input-import-save-file" type="file" accept=".json,application/json" class="hidden" />
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const parseSlotAttr = (val: string | undefined): SaveSlotId =>
+      val === 'auto' ? 'auto' : (Number(val) as 1 | 2 | 3);
+
+    this.modalHost.querySelector('#btn-close-save-modal')?.addEventListener('click', () => {
+      this.closeSaveModal();
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-save-write]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = Number(btn.dataset.saveWrite) as 1 | 2 | 3;
+        const res = this.callbacks.onSaveToSlot(slotId);
+        this.saveModalFeedback = res.ok
+          ? { kind: 'success', message: `Đã lưu ván đấu vào Ô lưu ${slotId}.` }
+          : { kind: 'error', message: res.error };
+        this.renderSaveModal();
+      });
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-save-load]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = parseSlotAttr(btn.dataset.saveLoad);
+        const res = this.callbacks.onLoadFromSlot(slotId);
+        if (!res.ok) {
+          this.saveModalFeedback = { kind: 'error', message: res.error };
+          this.renderSaveModal();
+        }
+      });
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-save-export]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = parseSlotAttr(btn.dataset.saveExport);
+        const res = this.callbacks.onExportSlotSave(slotId);
+        this.saveModalFeedback = res.ok
+          ? { kind: 'success', message: 'Đã xuất file lưu (.json) về máy.' }
+          : { kind: 'error', message: res.error };
+        this.renderSaveModal();
+      });
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-save-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = parseSlotAttr(btn.dataset.saveDelete);
+        const res = this.callbacks.onDeleteSaveSlot(slotId);
+        this.saveModalFeedback = res.ok
+          ? {
+              kind: 'success',
+              message: `Đã xóa dữ liệu ở ${slotId === 'auto' ? 'ô Tự động lưu' : `Ô lưu ${slotId}`}.`,
+            }
+          : { kind: 'error', message: res.error };
+        this.renderSaveModal();
+      });
+    });
+
+    this.modalHost.querySelector('#btn-export-current-save')?.addEventListener('click', () => {
+      const res = this.callbacks.onExportCurrentSave();
+      this.saveModalFeedback = res.ok
+        ? { kind: 'success', message: 'Đã xuất ván đang chơi ra file (.json).' }
+        : { kind: 'error', message: res.error };
+      this.renderSaveModal();
+    });
+
+    const fileInput = this.modalHost.querySelector<HTMLInputElement>('#input-import-save-file');
+    this.modalHost.querySelector('#btn-trigger-import-save')?.addEventListener('click', () => {
+      fileInput?.click();
+    });
+    fileInput?.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      const res = await this.callbacks.onImportSaveFile(file);
+      if (!res.ok) {
+        this.saveModalFeedback = { kind: 'error', message: res.error };
+        this.renderSaveModal();
+      }
+    });
+  }
+
   private renderPhaseModals(
     state: GameState,
     decisionPlayerId: number | null,
     busy: boolean,
     isAiTurn: boolean,
   ): void {
+    if (this.saveModalOpen) {
+      if (this.modalRenderSignature === 'save_modal' && this.modalHost.innerHTML !== '') return;
+      this.modalRenderSignature = 'save_modal';
+      this.renderSaveModal();
+      return;
+    }
+
     if (state.phase === 'game_over') {
       const sig = `game_over:${state.winnerId}:${state.turn}`;
       if (sig === this.modalRenderSignature) return;

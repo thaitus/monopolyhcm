@@ -1,7 +1,7 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Giai đoạn 5 (Đợt 5A + 5B), `docs/FEEDBACK.md` và đợt sửa lỗi 10 mục + sửa ngưỡng phản hồi đổi đất đã hoàn tất và commit (giữ nguyên luật & AI theo phương án B — ghi nhận `test:sim` đang fail 1 assertion hòa `10,50%` > `10%`, hẹn xử lý ở Giai đoạn 7). Chưa làm Giai đoạn 6.
+Đang thực hiện **Giai đoạn 6**: đã hoàn tất mã nguồn, kiểm thử & chụp ảnh ván thật của **Đợt 6A (Lưu game có phiên bản & Chọn nhân vật tự do)** — đang chờ duyệt, chưa commit. Chưa làm Đợt 6B và 6C.
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
@@ -10,7 +10,7 @@ Giai đoạn 5 (Đợt 5A + 5B), `docs/FEEDBACK.md` và đợt sửa lỗi 10 m�
 - [x] 4. Đấu giá, đổi đất, thế chấp, phá sản trên UI (77/77 test, build đạt, đã chơi ván thật đủ 7 luồng 0 lỗi console — ĐẠT)
 - [x] 5. Sự kiện, kỹ năng, thẻ mưu kế (đã duyệt, commit & push `52422bc`)
 - [x] Đợt sửa lỗi 10 mục theo `docs/FEEDBACK.md` + ngưỡng phản hồi đổi đất (build & `test:run` `97/97` đạt; `test:sim` hòa `10,50%` > `10%` — chốt phương án B, hẹn xử lý ở Giai đoạn 7)
-- [ ] 6. Lưu game, chiến dịch, mở khóa (duyệt luật 4 chương trước)
+- [ ] 6. Lưu game, chiến dịch, mở khóa (đã duyệt kế hoạch 6A/6B/6C; **Đợt 6A xong, chờ duyệt**)
 - [ ] 7. Hoạt ảnh, âm thanh, cân bằng
 
 ## Quyết định đã chốt (ưu tiên hơn SPEC)
@@ -28,6 +28,12 @@ Giai đoạn 5 (Đợt 5A + 5B), `docs/FEEDBACK.md` và đợt sửa lỗi 10 m�
   - Thẻ **hoãn nợ**: hoãn đúng **2 vòng**; đang có khoản nợ hoãn thì **không được mua đất hay xây nhà**; mỗi lúc **chỉ được hoãn 1 khoản nợ**; hết hạn mà không trả được thì **phá sản**.
   - Thẻ **±1 bước**: dùng **sau khi đổ xúc xắc, trước khi quân cờ di chuyển**.
   - **Sự kiện thành phố**: cứ 5 vòng có 1 sự kiện kéo dài 2 vòng, báo trước 1 vòng; chọn sự kiện bằng **PRNG có seed**; **không chồng nhau**.
+- **Quy tắc Giai đoạn 6 đã chốt (6A / 6B / 6C):**
+  - Cả **4 nhân vật gốc** (`Minh`, `Cô Sáu`, `Chú Tư`, `Anh Bảy`) đều mở sẵn ngay từ đầu.
+  - **File lưu (`6A`):** phải có số phiên bản (`version`, hiện là `v1`); gặp bản cũ, bản mới hơn hoặc file hỏng thì báo lỗi rõ ràng, **tuyệt đối không làm sập game**.
+  - **Cân bằng Chiến dịch (`6B`):** mốc tài sản và số vòng trong bảng thiết kế chỉ là tạm; ở `6B` sẽ mô phỏng **AI Thường đóng vai người chơi (`500 ván / chương`)** và chỉnh để tỉ lệ thắng đạt khoảng **C1 ~70%, C2 ~55%, C3 ~45%, C4 ~30%**, ghi rõ số vòng trung bình và ước tính số phút ở tốc độ `1×`.
+  - **Luật thua Chiến dịch (`6B`):** người chơi bị **phá sản**, hoặc **hết số vòng giới hạn mà chưa đạt mục tiêu**. AI chạm mốc mục tiêu trước thì **không** tính AI thắng theo mốc.
+  - **Quân cờ mở khóa (`6C`):** vẫn phải thấy rõ **mặt nhân vật** (xe máy, ca nô, tháp vàng làm đế hoặc huy hiệu) để nhìn trên bàn cờ luôn nhận ra ai.
 
 ## Lỗi còn mở
 (chưa có)
@@ -138,3 +144,18 @@ Giai đoạn 5 (Đợt 5A + 5B), `docs/FEEDBACK.md` và đợt sửa lỗi 10 m�
     - `npm run test:run`: **`17/17` file, `97/97` test, exit 0** (`15,44s`, gồm `tests/feedbackFixes.test.ts` với mục 5b/5c/5d & test `getMortgagedBadgeRect` trong `tests/layout.test.ts`).
     - `npm run test:sim` (do mục 3 đổi luật — **đã chọn phương án B**, giữ nguyên luật/AI và KHÔNG nới ngưỡng): **`4/5` file đạt, đang fail `1` assertion** — `fullBalanceSimulation.test.ts` (`seed 20260555`) hòa **`10,50%` (`105/1000`) > `10%`**, hẹn xử lý ở **Giai đoạn 7 (Cân bằng)**. Các chỉ số khác đều đạt: lỗi `0`; 4 nhân vật Minh **`27,04%`**, Cô Sáu **`23,02%`**, Chú Tư **`26,59%`**, Anh Bảy **`23,35%`**; 2 Khó vs 2 Thường **`58,28%`** (hòa `3,40%`); 2 Khó vs 2 Dễ **`90,66%`** (hòa `0,40%`).
   - Đã commit & push; chưa làm Giai đoạn 6.
+- **Đã hoàn tất Đợt 6A — Lưu game có phiên bản & Chọn nhân vật tự do (chờ duyệt, chưa commit):**
+  - Thêm `src/core/save.ts` (thuần TypeScript, không import Phaser/DOM, xuất qua `src/core/index.ts`):
+    - Định dạng `GameSaveEnvelope` có `magic: "trum-pho-sai-gon-save"` và `version: 1` (`SAVE_FORMAT_VERSION = 1`), lưu trọn `GameState` (gồm `state.rng`), `aiRng`, `aiMemories`, cấu hình ghế nhân vật/AI, `seed`, tốc độ & cờ hoạt ảnh.
+    - `parseGameSave` / `validateGameSaveObject`: kiểm tra chặt cú pháp JSON, số phiên bản (`v0` cũ / `v99` mới hơn -> `unsupported_version`), cấu trúc PRNG, người chơi, 40 ô đất, ngân hàng, chồng bài và tính nhất quán của `phase` -> trả lỗi tiếng Việt rõ ràng, không bao giờ ném ngoại lệ làm sập game.
+    - `swapSeatCharacter`: chọn bất kỳ nhân vật nào cho từng ghế mà luôn giữ đủ 4 nhân vật không trùng nhau, tự cập nhật tên mặc định khi chưa sửa tay và giữ nguyên tên người chơi tự đặt.
+  - Thêm `src/ui/storage.ts`: quản lý ô `Tự động lưu` (`tpsg_save_auto`) + **3 ô lưu trình duyệt** (`tpsg_save_slot_1..3`), tự bắt lỗi ô hỏng/phiên bản cũ trong `localStorage` để người chơi xóa/lưu đè an toàn, kèm xuất & nhập file `.json`.
+  - Cập nhật `src/game/controller.ts`, `src/ui/hud.ts`, `src/ui/styles.css`:
+    - Màn hình Setup: cho phép chọn tự do cả 4 nhân vật ở mọi ghế (mặc định Ghế 1 đi đầu), thu gọn ô `Seed` vào `<details>` *Tùy chọn nâng cao*, thêm thanh `▶️ Tiếp tục chơi` khi có ván tự động lưu và nút `💾 Lưu / Tải & Nhập file`.
+    - Đồng bộ đầy đủ chân dung, màu sắc, dấu chủ đất (`M`, `6`, `4`, `7`), quân cờ trên `BoardScene`, kỹ năng và bộ thoại miền Nam theo đúng nhân vật của từng ghế.
+    - Trong ván đấu: tự động lưu sau mỗi lượt / quyết định của người chơi (tự xóa autosave khi `game_over`), nút `💾 Lưu / Tải` trên thanh tiêu đề cột trái mở hộp thoại quản lý đủ 4 ô + xuất/nhập `.json`.
+  - Kiểm tra:
+    - `tests/saveLoad.test.ts` (4 test: hoán đổi ghế & giữ tên riêng; lưu → tải → chơi tiếp 50 bước khớp 100% chuỗi PRNG và hành động AI; từ chối an toàn file hỏng/phiên bản cũ `v0`/mới `v99`/sai schema; đọc `localStorage` có ô hỏng không sập).
+    - `npm run test:run`: **`18/18` file (`101/101` test) đạt, exit 0**.
+    - `npm run build`: **đạt (`0` lỗi TypeScript)**.
+    - Đã chơi thử & chụp ảnh ván thật ở `1920×1080` (`Cô Sáu` ở Ghế 1 đấu 3 AI sang Vòng 2, lưu Ô lưu 1, thử nhập file `v0` báo lỗi đỏ không sập, tải lại ván mượt, `0` lỗi console). Chờ duyệt trước khi commit.

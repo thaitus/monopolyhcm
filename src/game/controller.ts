@@ -1,13 +1,19 @@
 import Phaser from 'phaser';
-import { AI_DIFFICULTIES, DEFAULT_CHARACTERS, type CharacterSkillId } from '../data';
+import { AI_DIFFICULTIES, DEFAULT_CHARACTERS, type CharacterConfig } from '../data';
 import {
   applyAction,
+  cloneState,
   createGame,
+  createGameSaveEnvelope,
   createRngState,
+  getCharacterConfigById,
   getDecisionPlayerId,
   type GameAction,
+  type GameSaveEnvelope,
   type GameState,
   type RngState,
+  type SavedSeatConfig,
+  type SerializedAiTurnMemory,
 } from '../core';
 import {
   chooseAiAction,
@@ -20,8 +26,16 @@ import { BoardScene } from './BoardScene';
 import { STAGE_HEIGHT, STAGE_WIDTH, computeStageFit } from './layout';
 import { shouldAutoCloseCardOnTurnChange } from '../ui/dialogModels';
 import {
+  deleteSaveSlot,
+  downloadSaveFile,
+  importSaveFromFile,
+  listAllSaveSlots,
+  readSaveSlot,
+  writeSaveSlot,
+  type SaveSlotId,
+} from '../ui/storage';
+import {
   HudOverlay,
-  type AiSlotConfig,
   type AiSpeechState,
   type StartGamePayload,
   type TradeFeedbackState,
@@ -36,6 +50,8 @@ export class GameController {
   private hud: HudOverlay;
 
   private state: GameState;
+  private currentSeed = 202601;
+  private hasStartedMatch = false;
   private busy = false;
   private errorMessage: string | null = null;
   private selectedTileIndex: number | null = null;
@@ -44,13 +60,17 @@ export class GameController {
   private setupOpen = true;
   private speedMultiplier: 1 | 2 | 4 = 1;
   private skipAnimations = false;
-  private pendingHumanTradeDraft: { offer: Extract<GameAction, { type: 'propose_trade' }>['offer']; feedback: TradeFeedbackState | null } | null = null;
+  private pendingHumanTradeDraft: {
+    offer: Extract<GameAction, { type: 'propose_trade' }>['offer'];
+    feedback: TradeFeedbackState | null;
+  } | null = null;
 
-  private playerConfigs: AiSlotConfig[] = [
-    { isAi: false, personality: 'co_sau', difficulty: 'normal' },
-    { isAi: true, personality: 'co_sau', difficulty: 'normal' },
-    { isAi: true, personality: 'chu_tu', difficulty: 'normal' },
-    { isAi: true, personality: 'anh_bay', difficulty: 'normal' },
+  private seatCharacters: CharacterConfig[] = [...DEFAULT_CHARACTERS];
+  private playerConfigs: SavedSeatConfig[] = [
+    { characterId: 'player_main', isAi: false, personality: 'chu_tu', difficulty: 'normal' },
+    { characterId: 'co_sau', isAi: true, personality: 'co_sau', difficulty: 'normal' },
+    { characterId: 'chu_tu', isAi: true, personality: 'chu_tu', difficulty: 'normal' },
+    { characterId: 'anh_bay', isAi: true, personality: 'anh_bay', difficulty: 'normal' },
   ];
   private aiRng: RngState = createRngState(991122);
   private aiMemories: (AiTurnMemory | undefined)[] = [undefined, undefined, undefined, undefined];
@@ -71,12 +91,13 @@ export class GameController {
     this.hudRoot = appRoot.querySelector('#hud-root')!;
 
     this.state = createGame({
-      seed: 202601,
+      seed: this.currentSeed,
       players: DEFAULT_CHARACTERS.map((c) => ({ name: c.defaultName })),
     });
 
     this.hud = new HudOverlay(this.hudRoot, {
       onStartGame: (payload) => this.handleStartGame(payload),
+      onResumeSetupCancel: () => this.handleCancelSetupToMatch(),
       onAction: (playerId, action) => {
         void this.handleAction(playerId, action);
       },
@@ -90,12 +111,25 @@ export class GameController {
           this.pendingHumanTradeDraft = { ...this.pendingHumanTradeDraft, feedback: null };
         }
       },
+      onListSaveSlots: () => listAllSaveSlots(),
+      onSaveToSlot: (slotId) => this.handleSaveToSlot(slotId),
+      onLoadFromSlot: (slotId) => this.handleLoadFromSlot(slotId),
+      onDeleteSaveSlot: (slotId) => deleteSaveSlot(slotId),
+      onExportCurrentSave: () => this.handleExportCurrentSave(),
+      onExportSlotSave: (slotId) => this.handleExportSlotSave(slotId),
+      onImportSaveFile: (file) => this.handleImportSaveFile(file),
     });
 
     this.scene = new BoardScene({
       onTileClick: (tileIndex) => this.handleSelectTile(tileIndex),
       onDiceClick: () => this.tryRollDiceShortcut(),
       onReady: () => {
+        this.scene.setPlayerVisuals(
+          this.seatCharacters.map((character, idx) => ({
+            playerId: idx,
+            character,
+          })),
+        );
         this.scene.syncStateImmediate(this.state);
         this.syncCanRollState();
       },
@@ -119,7 +153,7 @@ export class GameController {
     window.addEventListener('keydown', this.handleKeyDown);
 
     this.renderHud();
-    this.hud.showSetupModal();
+    this.hud.showSetupModal(false);
   }
 
   destroy(): void {
@@ -132,8 +166,156 @@ export class GameController {
     this.game.destroy(true);
   }
 
+  private serializeAiMemories(): (SerializedAiTurnMemory | null)[] {
+    return this.aiMemories.map((mem) =>
+      mem
+        ? {
+            turnKey: mem.turnKey,
+            actionsTaken: mem.actionsTaken,
+            tradeProposals: mem.tradeProposals,
+            mortgagedTiles: Array.from(mem.mortgagedTiles),
+            unmortgagedTiles: Array.from(mem.unmortgagedTiles),
+            proposedTradeKeys: Array.from(mem.proposedTradeKeys),
+          }
+        : null,
+    );
+  }
+
+  private deserializeAiMemories(
+    raw: readonly (SerializedAiTurnMemory | null)[] | undefined,
+    playerCount: number,
+  ): (AiTurnMemory | undefined)[] {
+    return Array.from({ length: playerCount }, (_, idx) => {
+      const item = raw?.[idx];
+      if (!item) return undefined;
+      return {
+        turnKey: item.turnKey,
+        actionsTaken: item.actionsTaken,
+        tradeProposals: item.tradeProposals,
+        mortgagedTiles: new Set(item.mortgagedTiles),
+        unmortgagedTiles: new Set(item.unmortgagedTiles),
+        proposedTradeKeys: new Set(item.proposedTradeKeys),
+      };
+    });
+  }
+
+  private buildCurrentSaveEnvelope(label?: string): GameSaveEnvelope {
+    return createGameSaveEnvelope({
+      state: this.state,
+      seats: this.playerConfigs,
+      aiRng: this.aiRng,
+      aiMemories: this.serializeAiMemories(),
+      seed: this.currentSeed,
+      speedMultiplier: this.speedMultiplier,
+      skipAnimations: this.skipAnimations,
+      label,
+    });
+  }
+
+  private writeAutosave(): void {
+    if (!this.hasStartedMatch) return;
+    if (this.state.phase === 'game_over') {
+      deleteSaveSlot('auto');
+      return;
+    }
+    writeSaveSlot('auto', this.buildCurrentSaveEnvelope('Tự động lưu'));
+  }
+
+  private handleSaveToSlot(slotId: 1 | 2 | 3): { ok: true } | { ok: false; error: string } {
+    if (!this.hasStartedMatch) {
+      return { ok: false, error: 'Chưa có ván đấu nào đang diễn ra để lưu.' };
+    }
+    return writeSaveSlot(slotId, this.buildCurrentSaveEnvelope(`Ô lưu ${slotId}`));
+  }
+
+  private handleLoadFromSlot(slotId: SaveSlotId): { ok: true } | { ok: false; error: string } {
+    if (this.busy) {
+      return { ok: false, error: 'Đang chạy hoạt ảnh lượt chơi, vui lòng chờ giây lát rồi tải.' };
+    }
+    const entry = readSaveSlot(slotId);
+    if (entry.status === 'empty') {
+      return { ok: false, error: `${entry.title} hiện đang trống.` };
+    }
+    if (entry.status === 'corrupted' || !entry.save) {
+      return { ok: false, error: entry.error ?? 'Dữ liệu ở ô lưu này bị hỏng hoặc sai phiên bản.' };
+    }
+    this.applyLoadedSave(entry.save);
+    return { ok: true };
+  }
+
+  private handleExportCurrentSave(): { ok: true } | { ok: false; error: string } {
+    if (!this.hasStartedMatch) {
+      return { ok: false, error: 'Chưa có ván đấu nào đang diễn ra để xuất file.' };
+    }
+    downloadSaveFile(this.buildCurrentSaveEnvelope('Xuất thủ công'));
+    return { ok: true };
+  }
+
+  private handleExportSlotSave(slotId: SaveSlotId): { ok: true } | { ok: false; error: string } {
+    const entry = readSaveSlot(slotId);
+    if (entry.status !== 'ready' || !entry.save) {
+      return { ok: false, error: entry.error ?? 'Ô lưu không có dữ liệu hợp lệ để xuất.' };
+    }
+    downloadSaveFile(entry.save);
+    return { ok: true };
+  }
+
+  private async handleImportSaveFile(file: File): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (this.busy) {
+      return { ok: false, error: 'Đang chạy hoạt ảnh lượt chơi, vui lòng chờ giây lát.' };
+    }
+    const parsed = await importSaveFromFile(file);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error };
+    }
+    this.applyLoadedSave(parsed.save);
+    return { ok: true };
+  }
+
+  private applyLoadedSave(save: GameSaveEnvelope): void {
+    this.clearAiTimers();
+    this.dismissCardToast();
+    this.busy = false;
+    this.setupOpen = false;
+    this.hasStartedMatch = true;
+    this.currentSeed = save.seed;
+    this.playerConfigs = save.seats.map((s) => ({ ...s }));
+    this.seatCharacters = save.seats.map((s) => getCharacterConfigById(s.characterId));
+    this.aiRng = { ...save.aiRng };
+    this.aiMemories = this.deserializeAiMemories(save.aiMemories, save.state.players.length);
+    this.speedMultiplier = save.speedMultiplier;
+    this.skipAnimations = save.skipAnimations;
+    this.errorMessage = null;
+    this.selectedTileIndex = null;
+    this.pendingHumanTradeDraft = null;
+    this.aiSpeech = {};
+    this.state = cloneState(save.state);
+
+    this.hud.setPlayerCharacters(this.seatCharacters);
+    this.hud.closeAllOverlaysForLoadedGame();
+    this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
+    this.scene.setPlayerVisuals(
+      this.seatCharacters.map((character, idx) => ({
+        playerId: idx,
+        character,
+      })),
+    );
+    this.scene.setSelectedTile(null);
+    this.scene.syncStateImmediate(this.state);
+    this.renderHud();
+    this.scheduleAiTurnIfNeeded();
+  }
+
+  private handleCancelSetupToMatch(): void {
+    if (!this.hasStartedMatch) return;
+    this.setupOpen = false;
+    this.hud.closeAllOverlaysForLoadedGame();
+    this.renderHud();
+    this.scheduleAiTurnIfNeeded();
+  }
+
   private getHumanRollPlayerId(): number | null {
-    if (this.setupOpen || this.busy || this.state.phase === 'game_over') {
+    if (this.setupOpen || this.busy || this.state.phase === 'game_over' || this.hud.isBlockingModalOpen()) {
       return null;
     }
     const canRollPhase =
@@ -168,7 +350,6 @@ export class GameController {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
         return;
       }
-      // Nếu người dùng đang focus vào một nút bấm cụ thể khác, để hành vi Space mặc định
       if (tag === 'BUTTON') {
         return;
       }
@@ -210,7 +391,9 @@ export class GameController {
       window.clearTimeout(this.aiTimer);
       this.aiTimer = null;
     }
-    if (this.setupOpen || this.busy || this.state.phase === 'game_over') return;
+    if (this.setupOpen || this.busy || this.state.phase === 'game_over' || this.hud.isSaveModalOpen()) {
+      return;
+    }
 
     const decisionId = getDecisionPlayerId(this.state);
     if (decisionId === null) return;
@@ -230,7 +413,9 @@ export class GameController {
 
     this.aiTimer = window.setTimeout(() => {
       this.aiTimer = null;
-      if (this.setupOpen || this.busy || this.state.phase === 'game_over') return;
+      if (this.setupOpen || this.busy || this.state.phase === 'game_over' || this.hud.isSaveModalOpen()) {
+        return;
+      }
       const currentDecisionId = getDecisionPlayerId(this.state);
       if (currentDecisionId !== decisionId) return;
       const decision = chooseAiAction(
@@ -274,20 +459,24 @@ export class GameController {
     this.scene.setSelectedTile(null);
     this.dismissCardToast();
     this.syncCanRollState();
-    this.hud.showSetupModal();
+    this.hud.showSetupModal(this.hasStartedMatch);
   }
 
   private handleStartGame(payload: StartGamePayload): void {
     this.setupOpen = false;
+    this.hasStartedMatch = true;
+    this.currentSeed = payload.seed;
     this.clearAiTimers();
     this.aiSpeech = {};
     this.aiMemories = payload.slots.map(() => undefined);
-    this.playerConfigs = payload.slots;
+    this.playerConfigs = payload.slots.map((s) => ({ ...s }));
+    this.seatCharacters = payload.slots.map((s) => getCharacterConfigById(s.characterId));
     this.aiRng = createRngState(payload.seed + 991122);
     this.errorMessage = null;
     this.selectedTileIndex = null;
     this.pendingHumanTradeDraft = null;
     this.dismissCardToast();
+    this.hud.setPlayerCharacters(this.seatCharacters);
     this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
 
     this.state = createGame({
@@ -297,18 +486,19 @@ export class GameController {
       tacticsEnabled: payload.tacticsEnabled,
       players: payload.names.map((name, idx) => ({
         name,
-        skillId: (DEFAULT_CHARACTERS[idx]?.id as CharacterSkillId | undefined) ?? null,
+        skillId: payload.slots[idx]?.characterId ?? null,
       })),
     });
 
     this.scene.setPlayerVisuals(
-      DEFAULT_CHARACTERS.map((character, idx) => ({
+      this.seatCharacters.map((character, idx) => ({
         playerId: idx,
         character,
       })),
     );
     this.scene.setSelectedTile(null);
     this.scene.syncStateImmediate(this.state);
+    this.writeAutosave();
     this.renderHud();
     this.scheduleAiTurnIfNeeded();
   }
@@ -338,7 +528,6 @@ export class GameController {
       window.clearTimeout(this.cardToastTimer);
       this.cardToastTimer = null;
     }
-    // Giữ thẻ vừa rút ở ô chuyên dụng giữa bàn cho tới khi rút thẻ mới hoặc người chơi bấm Đóng
   }
 
   private async handleAction(playerId: number, action: GameAction): Promise<void> {
@@ -359,12 +548,10 @@ export class GameController {
     const newLogs = this.state.log.slice(prevLogLen);
     const newCardLogged = newLogs.some((entry) => entry.type === 'card');
 
-    // Tự động đóng thẻ Cơ hội / Khí vận khi sang lượt mới mà không rút thẻ mới
     if (shouldAutoCloseCardOnTurnChange(prevState.turn, this.state.turn, newCardLogged)) {
       this.activeCardToastId = null;
     }
 
-    // Lưu đề nghị đổi đất của người chơi gửi tới AI để nếu AI từ chối thì giữ nguyên bảng & lựa chọn
     if (action.type === 'propose_trade') {
       const fromIsHuman = !this.playerConfigs[action.offer.fromPlayerId]?.isAi;
       const toIsAi = Boolean(this.playerConfigs[action.offer.toPlayerId]?.isAi);
@@ -388,7 +575,7 @@ export class GameController {
           responderSlot.personality,
           'trade_reject',
           this.aiRng,
-          DEFAULT_CHARACTERS[playerId]?.id,
+          this.seatCharacters[playerId]?.id,
         );
         this.aiRng = pickedLine.rng;
         this.pendingHumanTradeDraft = {
@@ -406,7 +593,6 @@ export class GameController {
       }
     }
 
-    // Gợi ý câu thoại miền Nam & biểu cảm đúng theo nhân vật (Minh dùng thoại riêng của Minh!)
     const actorSlot = this.playerConfigs[playerId];
     if (actorSlot?.isAi) {
       const trigger = detectDialogueTrigger(action, prevState, this.state, playerId);
@@ -415,14 +601,13 @@ export class GameController {
           actorSlot.personality,
           trigger,
           this.aiRng,
-          DEFAULT_CHARACTERS[playerId]?.id,
+          this.seatCharacters[playerId]?.id,
         );
         this.aiRng = picked.rng;
         this.showAiSpeech(playerId, picked.line);
       }
     }
 
-    // Nếu có AI khác vừa phá sản trong bước này (ví dụ quá hạn nợ hoãn) -> cho đúng AI đó nói thoại phá sản
     for (const p of this.state.players) {
       if (p.id === playerId) continue;
       if (!prevState.players[p.id]?.bankrupt && p.bankrupt && this.playerConfigs[p.id]?.isAi) {
@@ -431,14 +616,13 @@ export class GameController {
           pSlot.personality,
           'bankrupt',
           this.aiRng,
-          DEFAULT_CHARACTERS[p.id]?.id,
+          this.seatCharacters[p.id]?.id,
         );
         this.aiRng = picked.rng;
         this.showAiSpeech(p.id, picked.line);
       }
     }
 
-    // Nếu AI khác vừa thu được tiền thuê, cho AI đó hiện câu thoại vui vẻ
     const rentEntry = newLogs.find((entry) => entry.type === 'rent' && entry.tileIndex !== undefined);
     if (rentEntry && rentEntry.tileIndex !== undefined) {
       const ownerId = this.state.properties[rentEntry.tileIndex]?.ownerId;
@@ -449,12 +633,23 @@ export class GameController {
             ownerSlot.personality,
             'rent_received',
             this.aiRng,
-            DEFAULT_CHARACTERS[ownerId]?.id,
+            this.seatCharacters[ownerId]?.id,
           );
           this.aiRng = picked.rng;
           this.showAiSpeech(ownerId, picked.line);
         }
       }
+    }
+
+    // Tự động lưu khi sang lượt mới, khi kết thúc ván, hoặc khi tới pha quyết định của người chơi
+    const nextDecisionId = getDecisionPlayerId(this.state);
+    const shouldAutosave =
+      this.state.phase === 'game_over' ||
+      prevState.turn !== this.state.turn ||
+      !this.playerConfigs[playerId]?.isAi ||
+      (nextDecisionId !== null && !this.playerConfigs[nextDecisionId]?.isAi);
+    if (shouldAutosave) {
+      this.writeAutosave();
     }
 
     const movedBySkill =
@@ -481,7 +676,8 @@ export class GameController {
     if (
       action.type === 'roll_dice' ||
       action.type === 'choose_step_adjust' ||
-      (action.type === 'pay_debt' && prevState.players[playerId]?.position !== this.state.players[playerId]?.position)
+      (action.type === 'pay_debt' &&
+        prevState.players[playerId]?.position !== this.state.players[playerId]?.position)
     ) {
       this.busy = true;
       this.selectedTileIndex = null;
@@ -523,11 +719,11 @@ export class GameController {
       aiSpeech: this.aiSpeech,
       speedMultiplier: this.speedMultiplier,
       skipAnimations: this.skipAnimations,
+      onSaveModalClosed: () => this.scheduleAiTurnIfNeeded(),
       reopenTradeWithFeedback:
         this.pendingHumanTradeDraft?.feedback ? this.pendingHumanTradeDraft : null,
     });
     if (this.pendingHumanTradeDraft?.feedback) {
-      // Đã chuyển draft + feedback vào HUD để mở lại ngay, xóa cờ chờ để tránh re-open sau khi người chơi đóng
       this.pendingHumanTradeDraft = null;
     }
   }
