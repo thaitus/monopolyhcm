@@ -1,0 +1,79 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createAnimationGuard } from '../src/game/animationGuard';
+import { getMovePath, getTokenPlacement } from '../src/game/layout';
+
+describe('Bảo vệ timeout hoạt ảnh BoardScene (tránh treo khi rAF ngừng)', () => {
+  it('tự hoàn tất đúng 1 lần khi timeout, dọn timer/tween cũ và bỏ qua callback trễ', () => {
+    vi.useFakeTimers();
+    try {
+      let stoppedTween = 0;
+      let finishCount = 0;
+      let snappedPosition = { x: 0, y: 0 };
+
+      const fromPos = 7;
+      const toPos = 5;
+      const path = getMovePath(fromPos, toPos);
+      const finalDest = getTokenPlacement(path[path.length - 1], 0, 1, false);
+      expect(path[path.length - 1]).toBe(toPos);
+
+      const guard = createAnimationGuard(
+        () => {
+          finishCount += 1;
+        },
+        900,
+        () => {
+          stoppedTween += 1;
+          snappedPosition = { x: finalDest.x, y: finalDest.y };
+        },
+      );
+
+      // Giả lập tab nền: tween không chạy, 900ms trôi qua -> timeout tự kết thúc
+      expect(guard.isFinished()).toBe(false);
+      vi.advanceTimersByTime(900);
+
+      expect(guard.isFinished()).toBe(true);
+      expect(stoppedTween).toBe(1);
+      expect(finishCount).toBe(1);
+      // Quân cờ được đặt đúng vị trí đích theo src/core (ô toPos)
+      expect(snappedPosition).toEqual({ x: finalDest.x, y: finalDest.y });
+
+      // Giả lập tab sáng lại: callback cũ từ Phaser tween/timer bắn muộn -> KHÔNG chạy lần 2
+      guard.finish();
+      expect(stoppedTween).toBe(1);
+      expect(finishCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('khi hoạt ảnh xong trước timeout thì hủy fallback, không kích hoạt lặp lại', () => {
+    vi.useFakeTimers();
+    try {
+      let cleanupCount = 0;
+      let finishCount = 0;
+
+      const guard = createAnimationGuard(
+        () => {
+          finishCount += 1;
+        },
+        900,
+        () => {
+          cleanupCount += 1;
+        },
+      );
+
+      vi.advanceTimersByTime(300);
+      guard.finish();
+      expect(guard.isFinished()).toBe(true);
+      expect(cleanupCount).toBe(1);
+      expect(finishCount).toBe(1);
+
+      // Thời gian vượt quá 900ms -> timeout đã hủy, không gọi lại
+      vi.advanceTimersByTime(2000);
+      expect(cleanupCount).toBe(1);
+      expect(finishCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -20,6 +20,20 @@ export {
   type CharacterSkillData,
 } from './skills';
 export {
+  CITY_EVENTS,
+  CITY_EVENT_IDS,
+  EVENT_RULES,
+  type CityEventConfig,
+  type CityEventId,
+} from './events';
+export {
+  TACTIC_CARDS,
+  TACTIC_CARD_IDS,
+  TACTIC_RULES,
+  type TacticCardConfig,
+  type TacticCardId,
+} from './tactics';
+export {
   AI_PROFILES,
   AI_DIFFICULTIES,
   AI_PERSONALITY_IDS,

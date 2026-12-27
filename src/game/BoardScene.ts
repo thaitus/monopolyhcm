@@ -10,6 +10,7 @@ import {
 import { getDecisionPlayerId, type GameState } from '../core';
 import { getCharacterTokenSrc } from '../assets/portraits';
 import { buildSaigonSkylineSvg, svgToDataUri } from '../assets/svgs';
+import { createAnimationGuard } from './animationGuard';
 import {
   BASE_TOKEN_DIAMETER,
   BOARD_FRAME_THICKNESS,
@@ -1070,10 +1071,32 @@ export class BoardScene extends Phaser.Scene {
     return new Promise((resolve) => {
       let tick = 0;
       const maxTicks = 8;
-      const timer = this.time.addEvent({
+      let timer: Phaser.Time.TimerEvent | null = null;
+      let popTween: Phaser.Tweens.Tween | null = null;
+
+      const guard = createAnimationGuard(
+        () => resolve(),
+        900,
+        () => {
+          timer?.remove();
+          popTween?.stop();
+          d1View.container.setAngle(0);
+          d2View.container.setAngle(0);
+          d1View.container.y = baseY;
+          d2View.container.y = baseY;
+          d1View.container.setScale(1);
+          d2View.container.setScale(1);
+          this.renderDiceValues(finalDice[0], finalDice[1], finalDice[0] === finalDice[1]);
+        },
+        (cb, ms) => window.setTimeout(cb, ms),
+        (id) => window.clearTimeout(id),
+      );
+
+      timer = this.time.addEvent({
         delay: 48,
         repeat: maxTicks,
         callback: () => {
+          if (guard.isFinished()) return;
           tick += 1;
           if (tick <= maxTicks) {
             const fake1 = 1 + Math.floor(Math.random() * 6);
@@ -1085,18 +1108,18 @@ export class BoardScene extends Phaser.Scene {
             d1View.container.y = baseY - Math.sin((tick / maxTicks) * Math.PI) * 26;
             d2View.container.y = baseY - Math.sin((tick / maxTicks) * Math.PI) * 22;
           } else {
-            timer.remove();
+            timer?.remove();
             d1View.container.setAngle(0);
             d2View.container.setAngle(0);
             d1View.container.y = baseY;
             d2View.container.y = baseY;
             this.renderDiceValues(finalDice[0], finalDice[1], finalDice[0] === finalDice[1]);
-            this.tweens.add({
+            popTween = this.tweens.add({
               targets: [d1View.container, d2View.container],
               scale: { from: 1.2, to: 1 },
               duration: 180,
               ease: 'Back.Out',
-              onComplete: () => resolve(),
+              onComplete: () => guard.finish(),
             });
           }
         },
@@ -1403,22 +1426,34 @@ export class BoardScene extends Phaser.Scene {
       const startY = container.y;
       const dest = getJailTokenPlacement(0, 1, true);
       return new Promise((resolve) => {
-        this.tweens.addCounter({
+        let activeTween: Phaser.Tweens.Tween | null = null;
+        const guard = createAnimationGuard(
+          () => resolve(),
+          900,
+          () => {
+            activeTween?.stop();
+            container.x = dest.x;
+            container.y = dest.y;
+            container.setDepth(10 + playerId);
+            this.animatingTokens = false;
+          },
+          (cb, ms) => window.setTimeout(cb, ms),
+          (id) => window.clearTimeout(id),
+        );
+
+        activeTween = this.tweens.addCounter({
           from: 0,
           to: 1,
           duration: 420,
           ease: 'Cubic.Out',
           onUpdate: (tween) => {
+            if (guard.isFinished()) return;
             const t = tween.getValue() ?? 0;
             const arc = Math.sin(t * Math.PI) * 65;
             container.x = startX + (dest.x - startX) * t;
             container.y = startY + (dest.y - startY) * t - arc;
           },
-          onComplete: () => {
-            container.setDepth(10 + playerId);
-            this.animatingTokens = false;
-            resolve();
-          },
+          onComplete: () => guard.finish(),
         });
       });
     }
@@ -1430,25 +1465,42 @@ export class BoardScene extends Phaser.Scene {
     }
 
     const stepMs = path.length > 12 ? 75 : 125;
+    const maxDurationMs = Math.min(3500, path.length * stepMs + 600);
 
     return new Promise((resolve) => {
-      const runStep = (idx: number): void => {
-        if (idx >= path.length) {
+      const finalDest = getTokenPlacement(path[path.length - 1], 0, 1, false);
+      let activeTween: Phaser.Tweens.Tween | null = null;
+      const guard = createAnimationGuard(
+        () => resolve(),
+        maxDurationMs,
+        () => {
+          activeTween?.stop();
+          container.x = finalDest.x;
+          container.y = finalDest.y;
           container.setDepth(10 + playerId);
           this.animatingTokens = false;
-          resolve();
+        },
+        (cb, ms) => window.setTimeout(cb, ms),
+        (id) => window.clearTimeout(id),
+      );
+
+      const runStep = (idx: number): void => {
+        if (guard.isFinished()) return;
+        if (idx >= path.length) {
+          guard.finish();
           return;
         }
         const dest = getTokenPlacement(path[idx], 0, 1, false);
         const startX = container.x;
         const startY = container.y;
 
-        this.tweens.addCounter({
+        activeTween = this.tweens.addCounter({
           from: 0,
           to: 1,
           duration: stepMs,
           ease: 'Quad.InOut',
           onUpdate: (tween) => {
+            if (guard.isFinished()) return;
             const t = tween.getValue() ?? 0;
             const hop = Math.sin(t * Math.PI) * 18;
             container.x = startX + (dest.x - startX) * t;

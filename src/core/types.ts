@@ -1,8 +1,11 @@
-import type { CharacterSkillId, DeckType } from '../data';
+import type { CharacterSkillId, CityEventId, DeckType, PropertyGroupId, TacticCardId } from '../data';
 import type { RngState } from './rng';
 
 export type TurnPhase =
   | 'pre_roll'
+  | 'step_adjust'
+  | 'rent_decision'
+  | 'tactic_choice'
   | 'buy_decision'
   | 'auction'
   | 'debt'
@@ -15,6 +18,48 @@ export interface ActiveBuyDiscount {
   discountRate: number;
   maxDiscount: number;
   label: string;
+}
+
+export interface DeferredDebtState {
+  amount: number;
+  creditorId: number | null;
+  reason: string;
+  dueRound: number;
+}
+
+export interface ActiveCityEventState {
+  eventId: CityEventId;
+  targetGroup: PropertyGroupId | null;
+  startRound: number;
+  endRound: number;
+}
+
+export interface UpcomingCityEventState {
+  eventId: CityEventId;
+  targetGroup: PropertyGroupId | null;
+  startRound: number;
+  endRound: number;
+}
+
+export interface PendingStepAdjustState {
+  playerId: number;
+  dice: [number, number];
+  baseSteps: number;
+  wasJailRelease: boolean;
+}
+
+export interface PendingRentDecisionState {
+  payerId: number;
+  ownerId: number;
+  tileIndex: number;
+  fullRent: number;
+  halfRent: number;
+  reason: string;
+}
+
+export interface PendingTacticOfferState {
+  playerId: number;
+  options: TacticCardId[];
 }
 
 export interface PlayerState {
@@ -33,6 +78,8 @@ export interface PlayerState {
   buyDiscountExpiresRound: number | null;
   activeBuyDiscount: ActiveBuyDiscount | null;
   bonusRollQueued: boolean;
+  tacticCards: TacticCardId[];
+  deferredDebt: DeferredDebtState | null;
 }
 
 export interface PropertyState {
@@ -70,6 +117,7 @@ export interface DebtItem {
   creditorId: number | null; // null = ngân hàng
   amount: number;
   reason: string;
+  fromDeferral?: boolean;
 }
 
 export interface TradeOffer {
@@ -110,6 +158,8 @@ export type GameLogType =
   | 'debt'
   | 'bankruptcy'
   | 'skill'
+  | 'event'
+  | 'tactic'
   | 'game_over';
 
 export interface GameLogEntry {
@@ -145,12 +195,26 @@ export interface GameState {
   pendingTrade: PendingTradeState | null;
   lastDrawnCardId: string | null;
   skillsEnabled: boolean;
+  eventsEnabled: boolean;
+  tacticsEnabled: boolean;
+  activeCityEvent: ActiveCityEventState | null;
+  upcomingCityEvent: UpcomingCityEventState | null;
+  lastCityEventId: CityEventId | null;
+  pendingStepAdjust: PendingStepAdjustState | null;
+  pendingRentDecision: PendingRentDecisionState | null;
+  pendingTacticOffer: PendingTacticOfferState | null;
   winnerId: number | null;
   log: GameLogEntry[];
 }
 
 export type GameAction =
   | { type: 'roll_dice' }
+  | { type: 'choose_step_adjust'; delta: -1 | 0 | 1 }
+  | { type: 'pay_rent_full' }
+  | { type: 'use_tactic_half_rent' }
+  | { type: 'use_tactic_defer_debt' }
+  | { type: 'pay_deferred_debt' }
+  | { type: 'pick_tactic_card'; cardId: TacticCardId | null; replaceIndex?: number }
   | { type: 'pay_jail_bail' }
   | { type: 'use_jail_card'; deck?: DeckType }
   | { type: 'buy_property' }
@@ -182,4 +246,6 @@ export interface CreateGameOptions {
   seed: number;
   players: CreatePlayerInput[];
   skillsEnabled?: boolean;
+  eventsEnabled?: boolean;
+  tacticsEnabled?: boolean;
 }

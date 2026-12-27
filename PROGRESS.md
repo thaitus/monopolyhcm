@@ -1,14 +1,14 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Giai đoạn 4 và Đợt 5A (kỹ năng nhân vật) đã duyệt, commit và push. Chưa làm Đợt 5B (Sự kiện thành phố & Thẻ mưu kế) trong phiên này.
+Đã hoàn tất mã nguồn, kiểm thử, mô phỏng cân bằng (0 lần chỉnh) và chụp ảnh ván thật Đợt 5B (Sự kiện thành phố & Thẻ mưu kế) — **chờ duyệt, chưa commit**. Giai đoạn 4 và Đợt 5A đã duyệt, commit và push.
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
 - [x] 2. Bàn cờ, quân cờ, xúc xắc, 4 người 1 máy (54/54 test đạt, build đạt — ĐẠT)
 - [x] 3. AI và 3 tính cách (Khó vs Dễ 70,57%, Khó vs Thường 55,15% trên seed mới, build đạt — ĐẠT)
 - [x] 4. Đấu giá, đổi đất, thế chấp, phá sản trên UI (77/77 test, build đạt, đã chơi ván thật đủ 7 luồng 0 lỗi console — ĐẠT)
-- [ ] 5. Sự kiện, kỹ năng, thẻ mưu kế (Đợt 5A kỹ năng — ĐẠT, đã duyệt, commit & push; chưa làm Đợt 5B)
+- [ ] 5. Sự kiện, kỹ năng, thẻ mưu kế (Đợt 5A — ĐẠT, đã commit & push; Đợt 5B — hoàn tất code/test/mô phỏng/ảnh ván thật, chờ duyệt, chưa commit)
 - [ ] 6. Lưu game, chiến dịch, mở khóa (duyệt luật 4 chương trước)
 - [ ] 7. Hoạt ảnh, âm thanh, cân bằng
 
@@ -37,6 +37,7 @@ Giai đoạn 4 và Đợt 5A (kỹ năng nhân vật) đã duyệt, commit và p
 - 2026-12-25 - Ô Xuất phát (#0) bị 4 quân cờ che chữ "Xuất phát" - `drawTileLabels` vẽ chữ ở giữa ô (`y + 68`) trùng vùng cụm 4 quân cờ quanh `centerY` - tách băng-rôn `"XUẤT PHÁT"` lên đầu ô (`y+4..27`), dòng `"+200 tr"` sát đáy, thêm nhánh `tileIndex === 0` trong `getTokenSlotOffset` (`src/game/layout.ts`) và thu gọn 0.85× khi có ≥2 quân trên ô Xuất phát (`src/game/BoardScene.ts`) - `tests/layout.test.ts` (đã fail trước khi sửa, nay 54/54 test và build đạt) + kiểm tra trực quan qua trình duyệt.
 - 2026-12-25 - Hộp thoại đấu giá không tự đóng khi người cuối cùng bỏ lượt (chặn toàn bộ lượt kế tiếp ở Lượt 16) - `#btn-pass-bid` (và `#btn-place-bid`, `#btn-send-trade`, `#btn-accept-trade`, `#btn-reject-trade`, `#btn-confirm-bankrupt`) xóa `this.modalRenderSignature = ''` trước khi gọi `onAction`, khiến guard `if (this.modalRenderSignature !== '')` trong `renderPhaseModals` bỏ qua việc xóa `this.modalHost.innerHTML` - bỏ reset `modalRenderSignature` sớm và thêm hàm thuần `shouldClearModalHost(signature, hasContent)` (`src/ui/dialogModels.ts`, `src/ui/hud.ts`) - `tests/dialogModels.test.ts` + chơi lại ván thật qua Edge (`seed: 95`) đến Lượt 25, 0 lỗi.
 - 2026-12-25 - `InvalidStateError` khi đổi giá trong ô đấu giá (`setSelectionRange` trên `<input type="number">`) và hiển thị `-0 tr` / `+0 thẻ` / `còn -88 tr` - `applyBidDraft` gọi `setSelectionRange` không hỗ trợ trên `input[type="number"]`; thẻ chỉ số thế chấp & xác nhận phá sản luôn gắn dấu `-`/`+` kể cả giá trị `0`; dòng gợi ý `buy_decision` vẫn tính `cash - price` khi thiếu tiền - bỏ `setSelectionRange`, hiển thị `0 tr` / `0 thẻ` khi bằng 0 và báo `"Không đủ tiền mua (thiếu X tr)"` (`src/ui/hud.ts`) - chơi lại ván thật qua Edge (`seed: 95`), 0 lỗi console/runtime.
+- 2026-12-26 - Treo ván AI đấu AI ở `busy = true` (kẹt xúc xắc `"Đang đổ..."` hoặc modal `"Đang chờ ... chọn thẻ mưu kế..."`) - `playDiceRollAnimation` và `animatePlayerMove` trong `src/game/BoardScene.ts` chỉ đợi `this.time.addEvent` / `this.tweens` của Phaser mà không có timeout dự phòng; khi tab trình duyệt giảm tốc hoặc tạm ngừng `requestAnimationFrame`, promise hoạt ảnh không resolve khiến `busy` giữ `true` mãi mãi - tách helper chạy đúng 1 lần `createAnimationGuard` (`src/game/animationGuard.ts`) đặt timeout dự phòng (`900ms` cho xúc xắc / vào Trạm kẹt xe, `min(3500ms, path.length * stepMs + 600ms)` cho di chuyển), khi hết hạn thì dừng `timer`/`popTween`/`activeTween` cũ, chốt xúc xắc đúng `finalDice`, chốt quân cờ đúng đích theo `nextState` từ `src/core` qua `placeAllTokens(nextState)` và bỏ qua mọi callback đến muộn (không đổ hay di chuyển hai lần) - `tests/animationGuard.test.ts` (`vi.useFakeTimers()`, kiểm tra timeout gọi cleanup & finish đúng 1 lần, callback muộn bị bỏ qua, xong sớm hủy fallback) + **Thử tay:** mở `npm run dev`, chọn 4 AI Khó bật đủ 3 tính năng (`seed: 100226`), chuyển sang tab khác 5–10 giây giữa lúc AI đang đổ xúc xắc/di chuyển rồi quay lại; ván vẫn tiến bình thường không kẹt `"Đang đổ..."`, quân cờ đứng đúng ô theo Nhật ký (`src/core`), không nhảy lặp hai lần.
 
 ## Ghi chú cho phiên sau
 - Đã hoàn tất Giai đoạn 1 (`src/data/`, `src/core/`) và Giai đoạn 2 (`src/data/characters.ts`, `src/assets/svgs.ts`, `src/game/layout.ts`, `src/game/BoardScene.ts`, `src/game/controller.ts`, `src/ui/hud.ts`, `src/ui/styles.css`, `tests/layout.test.ts`).
@@ -95,3 +96,27 @@ Giai đoạn 4 và Đợt 5A (kỹ năng nhân vật) đã duyệt, commit và p
     - Chú Tư Tính Toán: `231/946` (**24,42%**) | dùng chủ động 4.143 lần
     - Anh Bảy Liều: `258/946` (**27,27%**) | dùng chủ động 1.530 lần
   - Đã kiểm tra: `npm run build` đạt, `18/18` file test (`84/84` test) đạt, chụp 4 ảnh ván thật `1920×1080` (0 lỗi console/runtime). Đã được duyệt, commit và push. Chưa làm Đợt 5B.
+- **Đã hoàn tất Đợt 5B — Sự kiện thành phố & Thẻ mưu kế (chờ duyệt, chưa commit):**
+  - Thêm dữ liệu cân bằng `src/data/events.ts` (`EVENT_RULES`, `CITY_EVENTS`: 6 sự kiện gồm *Ngập đường*, *Sốt đất*, *Mở tuyến Metro*, *Lễ hội đường hoa*, *Cao điểm du lịch*, *Khuyến mãi phố đêm*) và `src/data/tactics.ts` (`TACTIC_RULES`, `TACTIC_CARDS`: *Giảm nửa tiền thuê*, *Chỉnh ±1 bước*, *Hoãn nợ 2 vòng*), xuất qua `src/data/index.ts`.
+  - Thêm `src/core/events.ts`, `src/core/tactics.ts` và tích hợp `eventsEnabled` / `tacticsEnabled` (mặc định `false` để tắt thì chạy y như cũ, không tiêu thụ thêm RNG) vào `src/core/{types,helpers,skills,rent,board,auction,bankruptcy,rules,index}.ts`:
+    - Sự kiện thành phố báo trước 1 vòng (`Vòng 4, 9, ...`), kéo dài 2 vòng (`Vòng 5–6, 10–11, ...`), chọn bằng PRNG có seed, không chồng nhau.
+    - Thẻ mưu kế: qua Xuất phát chọn 1 trong 3 thẻ (tối đa 3 thẻ; đầy thì đổi thẻ cũ hoặc bỏ qua); `±1 bước` dừng sau khi đổ xúc xắc và trước khi quân cờ di chuyển; `Giảm nửa tiền thuê` hỏi ở pha `rent_decision`; `Hoãn nợ` hoãn 2 vòng, mỗi lúc tối đa 1 khoản, khóa mua đất/đấu giá/xây nhà, quá hạn không đủ tiền mặt thì phá sản.
+  - AI biết chọn & dùng cả 3 thẻ mưu kế và tôn trọng khóa nợ hoãn (`src/ai/engine.ts`); mở rộng bộ mô phỏng `src/ai/simulator.ts` (giữ nguyên mặc định `false` cho test cũ).
+  - Giao diện (`src/ui/{hud,styles}.css`, `src/game/controller.ts`): thêm công tắc Sự kiện & Thẻ mưu kế ở màn chọn nhân vật; banner Sự kiện thành phố nổi bật trên bàn cờ hiện rõ tên, ảnh hưởng, còn mấy vòng, và cảnh báo `BÁO TRƯỚC`; strip thẻ mưu kế & hạn nợ hoãn trên thẻ người chơi; nút trả nợ hoãn sớm & hoãn nợ trong hộp thoại nợ; 3 modal `tactic_choice`, `step_adjust`, `rent_decision`.
+  - **Mô phỏng cân bằng 1.000 ván bật tất cả (`tests/fullBalanceSimulation.test.ts`, seed `20260555`, 0 lần chỉnh cân bằng):**
+    - Hoàn tất: `902` | Hòa (>500 vòng): **`98 (9,80% — ĐẠT ≤ 10%)`** | Lỗi: **`0`** | TB vòng: `110,54` (ván kết thúc: `68,23`).
+    - Sự kiện kích hoạt: `20.041` | Thẻ mưu kế: chọn `52.293`, ½ thuê `14.747`, ±1 bước `29.850`, hoãn nợ `3.370`.
+    - Thắng theo ghế [0..3]: `[241, 218, 233, 210]`.
+    - **Minh Sài Gòn:** `250/902` (**27,72%** — ĐẠT 18–32%) | **Cô Sáu:** `197/902` (**21,84%** — ĐẠT) | **Chú Tư:** `219/902` (**24,28%** — ĐẠT) | **Anh Bảy:** `236/902` (**26,16%** — ĐẠT).
+  - **Đo lại đối đầu AI bằng seed mới (bật tất cả, 1.000 ván/cặp):**
+    - **2 Khó vs 2 Thường (`seed 9100001`):** hoàn tất `971`, hòa `29 (2,90%)`, lỗi `0`, TB `82,93` vòng; **Khó `558/971` (57,47% — ĐẠT ≥ 55%)**, Thường `413/971` (42,53%).
+    - **2 Khó vs 2 Dễ (`seed 9200001`):** hoàn tất `994`, hòa `6 (0,60%)`, lỗi `0`, TB `60,72` vòng; **Khó `889/994` (89,44% — ĐẠT ≥ 60%)**, Dễ `105/994` (10,56%).
+  - **Chơi ván thật qua trình duyệt (`1920×1080`, `seed 202655`, đến Vòng 7 / Lượt 25):** 0 lỗi console, chụp ảnh màn chọn nhân vật, banner `BÁO TRƯỚC` (Vòng 4), banner `ĐANG DIỄN RA` (Vòng 5 — *Cao điểm du lịch*, Còn 2 vòng), modal `Chọn thẻ mưu kế`, modal `Thẻ Chỉnh ±1 bước`, và lúc sự kiện kết thúc cleanly ở Vòng 7. Đã sửa 2 lỗi nhỏ về xuống dòng ở 3 công tắc màn chọn nhân vật và nhãn `Giữ nguyên` / badge `Giữ thẻ` trong modal `±1 bước`.
+  - **Tách script test (`package.json`) & sửa lỗi timeout `onTaskUpdate` của Vitest:**
+    - Nguyên nhân exit `1`: chạy dồn đồng thời cả 20 file (nhất là `fullBalanceSimulation.test.ts` chạy 46s–90s đồng bộ) khiến IPC `birpc` của Vitest hết hạn `onTaskUpdate` (mặc định 60s), dù cả `20/20` file (`95/95` test) đều đạt.
+    - Sửa: thêm `startGameIndex` tùy chọn vào `src/ai/simulator.ts` để `tests/fullBalanceSimulation.test.ts` chạy theo từng lô 200 ván và nhường event loop giữa các lô (giữ nguyên 100% seed và kết quả bit-for-bit); tách 5 file mô phỏng 1.000 ván sang `npm run test:sim` (chạy `--no-file-parallelism`).
+    - **`npm run test:run`:** `16/16` file, `88/88` test, `0` lỗi, **exit 0** (gồm thêm `tests/animationGuard.test.ts`).
+    - **`npm run test:sim`:** `5/5` file, `9/9` test, `0` lỗi, **exit 0** (`177,78s`).
+    - Tổng cộng `21/21` file (`97/97` test) — không xóa hay nới bất kỳ test nào.
+  - **Thiết kế lại thẻ người chơi (`src/ui/hud.ts`, `src/ui/styles.css`):** thoại AI chuyển sang bong bóng nổi (`position: absolute`, tự ẩn sau 4,5s, chiếm `0px` chiều cao), đất sở hữu thu thành ô màu vuông `31×23px` (có số ô / icon bến-tiện ích, số nhà/chấm cao ốc, gạch sọc đỏ khi thế chấp, di chuột xem tên đầy đủ + trạng thái), không cuộn dọc kể cả khi có đủ thoại + kỹ năng + 3 thẻ mưu kế + nợ hoãn + 10–28 ô đất.
+  - **Kiểm tra:** `npm run build` đạt, `npm run test:run` đạt (`16/16`, exit 0), `npm run test:sim` đạt (`5/5`, exit 0). Chờ duyệt (chưa commit).

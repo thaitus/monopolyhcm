@@ -116,6 +116,9 @@ export function checkAndSetGameOver(state: GameState): boolean {
     state.pendingAuction = null;
     state.pendingBuyTileIndex = null;
     state.pendingTrade = null;
+    state.pendingStepAdjust = null;
+    state.pendingRentDecision = null;
+    state.pendingTacticOffer = null;
     state.pendingBankAuctionQueue = [];
     if (alive[0]) {
       addLog(state, 'game_over', `${alive[0].name} chiến thắng ván đấu!`, {
@@ -226,6 +229,23 @@ export function applyDeclareBankruptcy(state: GameState, playerId: number): {
   state.pendingDebts = state.pendingDebts.filter(
     (d) => d.debtorId !== debtor.id && d.creditorId !== debtor.id,
   );
+  // Chuyển các khoản nợ hoãn đang nợ người phá sản về ngân hàng (null)
+  for (const p of state.players) {
+    if (p.deferredDebt && p.deferredDebt.creditorId === debtor.id) {
+      p.deferredDebt.creditorId = null;
+    }
+  }
+  debtor.deferredDebt = null;
+  debtor.tacticCards = [];
+  if (state.pendingTacticOffer?.playerId === debtor.id) {
+    state.pendingTacticOffer = null;
+  }
+  if (state.pendingStepAdjust?.playerId === debtor.id) {
+    state.pendingStepAdjust = null;
+  }
+  if (state.pendingRentDecision?.payerId === debtor.id) {
+    state.pendingRentDecision = null;
+  }
 
   // Nếu người phá sản đang chờ di chuyển cưỡng chế sau khi trả tiền kẹt xe thì hủy
   if (state.pendingForcedJailMove?.playerId === debtor.id) {
@@ -311,11 +331,78 @@ export function applyDeclareBankruptcy(state: GameState, playerId: number): {
   state.debtResumePlayerIndex = null;
 
   if (wasActivePlayer) {
-    advanceTurnToNextAlivePlayer(state);
+    advanceTurnAndResolveDeferredDebts(state);
   } else {
     state.activePlayerIndex = resumeIndex;
     state.phase = resumePhase;
   }
 
   return { ok: true };
+}
+
+/**
+ * Chuyển lượt sang người chơi kế tiếp còn sống và kiểm tra xem người đó có khoản nợ hoãn nào đến hạn không.
+ * Quy tắc đã chốt (Đợt 5B): hết hạn 2 vòng mà không trả được thì phá sản.
+ */
+/**
+ * Kiểm tra xem người chơi hiện tại (đã ở `pre_roll`) có khoản nợ hoãn đến hạn không.
+ * Nếu có: đủ tiền mặt thì trả ngay, không đủ tiền mặt thì phá sản theo quy tắc Đợt 5B.
+ */
+export function resolveActivePlayerDeferredDebtAfterAuction(state: GameState): void {
+  let safety = 0;
+  while (state.phase === 'pre_roll' && safety < state.players.length + 2) {
+    safety += 1;
+    const active = state.players[state.activePlayerIndex];
+    if (!active || active.bankrupt || !state.tacticsEnabled || !active.deferredDebt) {
+      break;
+    }
+    if (state.round < active.deferredDebt.dueRound) {
+      break;
+    }
+
+    const dd = active.deferredDebt;
+    active.deferredDebt = null;
+    const creditor =
+      dd.creditorId !== null
+        ? state.players.find((p) => p.id === dd.creditorId && !p.bankrupt) ?? null
+        : null;
+
+    if (active.cash >= dd.amount) {
+      active.cash -= dd.amount;
+      if (creditor) {
+        creditor.cash += dd.amount;
+      }
+      addLog(
+        state,
+        'tactic',
+        `${active.name} đến hạn và đã trả xong khoản nợ hoãn ${dd.amount} triệu (${dd.reason})${creditor ? ` cho ${creditor.name}` : ' cho ngân hàng'}.`,
+        { actorId: active.id, amount: dd.amount },
+      );
+      break;
+    }
+
+    addLog(
+      state,
+      'tactic',
+      `${active.name} quá hạn nợ hoãn ${dd.amount} triệu (chỉ có ${active.cash} triệu) nên phải tuyên bố phá sản!`,
+      { actorId: active.id, amount: dd.amount },
+    );
+    state.pendingDebts.push({
+      debtorId: active.id,
+      creditorId: creditor ? creditor.id : null,
+      amount: dd.amount,
+      reason: `${dd.reason} (quá hạn nợ hoãn)`,
+      fromDeferral: true,
+    });
+    state.debtResumePhase = 'pre_roll';
+    state.debtResumePlayerIndex = state.activePlayerIndex;
+    state.phase = 'debt';
+    applyDeclareBankruptcy(state, active.id);
+    break;
+  }
+}
+
+export function advanceTurnAndResolveDeferredDebts(state: GameState): void {
+  advanceTurnToNextAlivePlayer(state);
+  resolveActivePlayerDeferredDebtAfterAuction(state);
 }

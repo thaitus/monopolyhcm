@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest",
-    "test:run": "vitest run",
+    "test:run": "vitest run --exclude tests/aiSimulation.test.ts --exclude tests/aiDifficultySimulation.test.ts --exclude tests/aiDifficultyHoldout.test.ts --exclude tests/skillBalanceSimulation.test.ts --exclude tests/fullBalanceSimulation.test.ts",
+    "test:sim": "vitest run --no-file-parallelism tests/aiSimulation.test.ts tests/aiDifficultySimulation.test.ts tests/aiDifficultyHoldout.test.ts tests/skillBalanceSimulation.test.ts tests/fullBalanceSimulation.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

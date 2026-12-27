@@ -1,3 +1,4 @@
+import { updateCityEventsForNewRound } from './events';
 import type { GameLogEntry, GameLogType, GameState, PlayerState } from './types';
 
 export function cloneState(state: GameState): GameState {
@@ -14,6 +15,8 @@ export function cloneState(state: GameState): GameState {
       ...p,
       jailFreeCards: p.jailFreeCards.slice(),
       activeBuyDiscount: p.activeBuyDiscount ? { ...p.activeBuyDiscount } : null,
+      tacticCards: p.tacticCards.slice(),
+      deferredDebt: p.deferredDebt ? { ...p.deferredDebt } : null,
     })),
     properties,
     bank: { ...state.bank },
@@ -49,6 +52,21 @@ export function cloneState(state: GameState): GameState {
             offerTileIndices: state.pendingTrade.offer.offerTileIndices.slice(),
             requestTileIndices: state.pendingTrade.offer.requestTileIndices.slice(),
           },
+        }
+      : null,
+    activeCityEvent: state.activeCityEvent ? { ...state.activeCityEvent } : null,
+    upcomingCityEvent: state.upcomingCityEvent ? { ...state.upcomingCityEvent } : null,
+    pendingStepAdjust: state.pendingStepAdjust
+      ? {
+          ...state.pendingStepAdjust,
+          dice: [state.pendingStepAdjust.dice[0], state.pendingStepAdjust.dice[1]],
+        }
+      : null,
+    pendingRentDecision: state.pendingRentDecision ? { ...state.pendingRentDecision } : null,
+    pendingTacticOffer: state.pendingTacticOffer
+      ? {
+          playerId: state.pendingTacticOffer.playerId,
+          options: state.pendingTacticOffer.options.slice(),
         }
       : null,
     log: state.log.slice(),
@@ -90,6 +108,9 @@ export function getDecisionPlayerId(state: GameState): number | null {
   if (state.phase === 'auction') return getAuctionCurrentBidderId(state);
   if (state.phase === 'trade_response') return state.pendingTrade?.offer.toPlayerId ?? null;
   if (state.phase === 'debt') return state.pendingDebts[0]?.debtorId ?? null;
+  if (state.phase === 'step_adjust') return state.pendingStepAdjust?.playerId ?? null;
+  if (state.phase === 'rent_decision') return state.pendingRentDecision?.payerId ?? null;
+  if (state.phase === 'tactic_choice') return state.pendingTacticOffer?.playerId ?? null;
   return getActivePlayer(state)?.id ?? null;
 }
 
@@ -130,12 +151,18 @@ export function advanceTurnToNextAlivePlayer(state: GameState): void {
 
   const startIndex = state.activePlayerIndex;
   let nextIndex = startIndex;
+  let wrappedRound = false;
   do {
     nextIndex = (nextIndex + 1) % state.players.length;
     if (nextIndex <= startIndex) {
       state.round += 1;
+      wrappedRound = true;
     }
   } while (state.players[nextIndex].bankrupt);
+
+  if (wrappedRound) {
+    updateCityEventsForNewRound(state);
+  }
 
   const nextPlayer = state.players[nextIndex];
   if (

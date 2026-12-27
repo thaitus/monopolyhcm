@@ -1,4 +1,5 @@
 import { BOARD_TILES, CHARACTER_SKILLS, GAME_RULES, SKILL_RULES } from '../data';
+import { getEventBuildCostMultiplier, getEventPurchaseDiscount } from './events';
 import { roundMoney } from './money';
 import type { GameState, PlayerState } from './types';
 
@@ -6,6 +7,7 @@ export interface EffectivePriceInfo {
   basePrice: number;
   finalPrice: number;
   discount: number;
+  eventDiscount: number;
   source: 'active_skill' | 'voucher' | null;
   label: string | null;
 }
@@ -36,38 +38,48 @@ export function getEffectivePurchasePrice(
       ? tile.price
       : 0;
   const player = state.players.find((p) => p.id === playerId);
-  if (!state.skillsEnabled || !player || basePrice <= 0) {
-    return { basePrice, finalPrice: basePrice, discount: 0, source: null, label: null };
+  if (!player || basePrice <= 0) {
+    return { basePrice, finalPrice: basePrice, discount: 0, eventDiscount: 0, source: null, label: null };
   }
 
-  // Ưu tiên giảm giá chủ động của Cô Sáu nếu đúng ô đang mua
-  if (player.activeBuyDiscount && player.activeBuyDiscount.tileIndex === tileIndex) {
-    const raw = roundMoney(basePrice * player.activeBuyDiscount.discountRate);
-    const discount = Math.min(player.activeBuyDiscount.maxDiscount, raw, basePrice);
-    return {
-      basePrice,
-      finalPrice: basePrice - discount,
-      discount,
-      source: 'active_skill',
-      label: player.activeBuyDiscount.label,
-    };
+  let skillDiscount = 0;
+  let source: 'active_skill' | 'voucher' | null = null;
+  let label: string | null = null;
+
+  if (state.skillsEnabled) {
+    // Ưu tiên giảm giá chủ động của Cô Sáu nếu đúng ô đang mua
+    if (player.activeBuyDiscount && player.activeBuyDiscount.tileIndex === tileIndex) {
+      const raw = roundMoney(basePrice * player.activeBuyDiscount.discountRate);
+      skillDiscount = Math.min(player.activeBuyDiscount.maxDiscount, raw, basePrice);
+      source = 'active_skill';
+      label = player.activeBuyDiscount.label;
+    } else if (hasActiveBuyVoucher(state, player)) {
+      // Phiếu giảm giá bị động của Minh (hết hạn cuối vòng `buyDiscountExpiresRound`)
+      const cfg = CHARACTER_SKILLS.player_main;
+      const raw = roundMoney(basePrice * cfg.buyDiscountRate);
+      skillDiscount = Math.min(cfg.buyDiscountMax, raw, basePrice);
+      source = 'voucher';
+      label = `${cfg.passiveName} (hết Vòng ${player.buyDiscountExpiresRound})`;
+    }
   }
 
-  // Phiếu giảm giá bị động của Minh (hết hạn cuối vòng `buyDiscountExpiresRound`)
-  if (hasActiveBuyVoucher(state, player)) {
-    const cfg = CHARACTER_SKILLS.player_main;
-    const raw = roundMoney(basePrice * cfg.buyDiscountRate);
-    const discount = Math.min(cfg.buyDiscountMax, raw, basePrice);
-    return {
-      basePrice,
-      finalPrice: basePrice - discount,
-      discount,
-      source: 'voucher',
-      label: `${cfg.passiveName} (hết Vòng ${player.buyDiscountExpiresRound})`,
-    };
-  }
+  const afterSkill = Math.max(0, basePrice - skillDiscount);
+  const eventInfo = getEventPurchaseDiscount(state, afterSkill);
+  const eventDiscount = eventInfo.discount;
+  const totalDiscount = Math.min(basePrice, skillDiscount + eventDiscount);
+  const finalLabel =
+    label && eventInfo.label
+      ? `${label} + ${eventInfo.label}`
+      : label ?? eventInfo.label;
 
-  return { basePrice, finalPrice: basePrice, discount: 0, source: null, label: null };
+  return {
+    basePrice,
+    finalPrice: Math.max(0, basePrice - totalDiscount),
+    discount: totalDiscount,
+    eventDiscount,
+    source,
+    label: finalLabel,
+  };
 }
 
 export function getEffectiveBuildCost(
@@ -77,12 +89,17 @@ export function getEffectiveBuildCost(
 ): number {
   const tile = BOARD_TILES[tileIndex];
   if (!tile || tile.kind !== 'property') return 0;
-  if (!state.skillsEnabled) return tile.housePrice;
-  const player = state.players.find((p) => p.id === playerId);
-  if (player?.skillId === 'anh_bay') {
-    return roundMoney(tile.housePrice * (1 - CHARACTER_SKILLS.anh_bay.buildDiscountRate));
+  let cost: number = tile.housePrice;
+  if (state.eventsEnabled) {
+    cost *= getEventBuildCostMultiplier(state);
   }
-  return tile.housePrice;
+  if (state.skillsEnabled) {
+    const player = state.players.find((p) => p.id === playerId);
+    if (player?.skillId === 'anh_bay') {
+      cost *= 1 - CHARACTER_SKILLS.anh_bay.buildDiscountRate;
+    }
+  }
+  return roundMoney(cost);
 }
 
 export function getEffectiveUnmortgageCost(

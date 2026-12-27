@@ -263,6 +263,8 @@ export class GameController {
     this.state = createGame({
       seed: payload.seed,
       skillsEnabled: payload.skillsEnabled,
+      eventsEnabled: payload.eventsEnabled,
+      tacticsEnabled: payload.tacticsEnabled,
       players: payload.names.map((name, idx) => ({
         name,
         skillId: (DEFAULT_CHARACTERS[idx]?.id as CharacterSkillId | undefined) ?? null,
@@ -373,13 +375,21 @@ export class GameController {
       return;
     }
 
-    if (action.type === 'roll_dice' || (action.type === 'pay_debt' && prevState.players[playerId]?.position !== this.state.players[playerId]?.position)) {
+    if (
+      action.type === 'roll_dice' ||
+      action.type === 'choose_step_adjust' ||
+      (action.type === 'pay_debt' && prevState.players[playerId]?.position !== this.state.players[playerId]?.position)
+    ) {
       this.busy = true;
       this.selectedTileIndex = null;
       this.scene.setSelectedTile(null);
       this.renderHud();
 
-      await this.scene.animateDiceAndMove(prevState, this.state, playerId);
+      if (action.type === 'choose_step_adjust') {
+        await this.scene.animateMoveOnly(prevState, this.state, playerId);
+      } else {
+        await this.scene.animateDiceAndMove(prevState, this.state, playerId);
+      }
 
       this.busy = false;
       if (newCardLogged && this.state.lastDrawnCardId) {

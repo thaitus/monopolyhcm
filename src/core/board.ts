@@ -140,6 +140,12 @@ export function canBuildOnTile(
   if (!player || player.bankrupt) {
     return { ok: false, error: 'Người chơi không hợp lệ.' };
   }
+  if (state.tacticsEnabled && player.deferredDebt !== null) {
+    return {
+      ok: false,
+      error: `Đang có khoản nợ hoãn ${player.deferredDebt.amount} tr (hạn Vòng ${player.deferredDebt.dueRound}), không được xây nhà.`,
+    };
+  }
   if (!prop || prop.ownerId !== playerId) {
     return { ok: false, error: 'Bạn không sở hữu ô đất này.' };
   }

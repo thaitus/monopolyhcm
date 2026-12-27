@@ -193,6 +193,10 @@ export interface DifficultyMatchupOptions {
   lowDifficulty: AiDifficulty;
   maxRounds?: number;
   maxStepsPerGame?: number;
+  skillsEnabled?: boolean;
+  eventsEnabled?: boolean;
+  tacticsEnabled?: boolean;
+  startGameIndex?: number;
 }
 
 export interface DifficultyMatchupResult {
@@ -269,7 +273,8 @@ export function simulateDifficultyMatchup(
     anh_bay: 0,
   };
 
-  for (let gameIdx = 0; gameIdx < totalGames; gameIdx += 1) {
+  const startGameIndex = options.startGameIndex ?? 0;
+  for (let gameIdx = startGameIndex; gameIdx < startGameIndex + totalGames; gameIdx += 1) {
     const rawLineup: AiPersonalityId[] = [
       AI_PERSONALITY_IDS[0],
       AI_PERSONALITY_IDS[1],
@@ -303,8 +308,14 @@ export function simulateDifficultyMatchup(
 
     let state = createGame({
       seed: baseSeed + gameIdx * 101,
+      skillsEnabled: options.skillsEnabled ?? false,
+      eventsEnabled: options.eventsEnabled ?? false,
+      tacticsEnabled: options.tacticsEnabled ?? false,
       players: lineup.map((p, idx) => ({
         name: `${AI_PROFILES[p].displayName} (${difficulties[idx]}) #${idx + 1}`,
+        skillId: options.skillsEnabled
+          ? SKILL_CHARACTER_IDS[(idx + seatShift) % SKILL_CHARACTER_IDS.length]
+          : null,
       })),
     });
 
@@ -386,6 +397,9 @@ export interface SkillBalanceOptions {
   maxStepsPerGame?: number;
   /** Nếu truyền true sẽ gắn tính cách gốc cố định cho từng nhân vật (Minh dùng xoay vòng). */
   canonicalPersonalities?: boolean;
+  eventsEnabled?: boolean;
+  tacticsEnabled?: boolean;
+  startGameIndex?: number;
 }
 
 export interface SkillCharacterStats {
@@ -405,6 +419,13 @@ export interface SkillBalanceResult {
   averageRoundsFinishedOnly: number;
   bySkill: Record<CharacterSkillId, SkillCharacterStats>;
   winsBySeat: number[];
+  tacticUses: {
+    picked: number;
+    halfRent: number;
+    stepAdjust: number;
+    deferDebt: number;
+  };
+  eventCount: number;
 }
 
 /**
@@ -430,6 +451,13 @@ export function simulateSkillBalance(options: SkillBalanceOptions = {}): SkillBa
     chu_tu: 0,
     anh_bay: 0,
   };
+  const tacticUses = {
+    picked: 0,
+    halfRent: 0,
+    stepAdjust: 0,
+    deferDebt: 0,
+  };
+  let eventCount = 0;
   const winsBySeat = [0, 0, 0, 0];
 
   let finishedGames = 0;
@@ -438,7 +466,8 @@ export function simulateSkillBalance(options: SkillBalanceOptions = {}): SkillBa
   let sumRoundsAll = 0;
   let sumRoundsFinished = 0;
 
-  for (let gameIdx = 0; gameIdx < totalGames; gameIdx += 1) {
+  const startGameIndex = options.startGameIndex ?? 0;
+  for (let gameIdx = startGameIndex; gameIdx < startGameIndex + totalGames; gameIdx += 1) {
     const seatShift = gameIdx % 4;
     const skillLineup: CharacterSkillId[] = [0, 1, 2, 3].map(
       (seat) => SKILL_CHARACTER_IDS[(seat + seatShift) % 4],
@@ -458,6 +487,8 @@ export function simulateSkillBalance(options: SkillBalanceOptions = {}): SkillBa
     let state = createGame({
       seed: baseSeed + gameIdx * 103,
       skillsEnabled: true,
+      eventsEnabled: options.eventsEnabled ?? false,
+      tacticsEnabled: options.tacticsEnabled ?? false,
       players: skillLineup.map((skillId) => ({
         name: CHARACTER_SKILLS[skillId].characterName,
         skillId,
@@ -482,14 +513,28 @@ export function simulateSkillBalance(options: SkillBalanceOptions = {}): SkillBa
 
       if (decision.action.type === 'use_active_skill') {
         uses[skillLineup[decisionId]] += 1;
+      } else if (decision.action.type === 'pick_tactic_card' && decision.action.cardId !== null) {
+        tacticUses.picked += 1;
+      } else if (decision.action.type === 'use_tactic_half_rent') {
+        tacticUses.halfRent += 1;
+      } else if (decision.action.type === 'choose_step_adjust' && decision.action.delta !== 0) {
+        tacticUses.stepAdjust += 1;
+      } else if (decision.action.type === 'use_tactic_defer_debt') {
+        tacticUses.deferDebt += 1;
       }
 
+      const prevLogLen = state.log.length;
       const applied = applyAction(state, decisionId, decision.action);
       if (!applied.ok) {
         gameErrored = true;
         break;
       }
       state = applied.state;
+      for (let i = prevLogLen; i < state.log.length; i += 1) {
+        if (state.log[i].type === 'event' && state.log[i].message.includes('Sự kiện bắt đầu:')) {
+          eventCount += 1;
+        }
+      }
       steps += 1;
     }
 
@@ -529,6 +574,8 @@ export function simulateSkillBalance(options: SkillBalanceOptions = {}): SkillBa
     averageRoundsFinishedOnly: finishedGames > 0 ? sumRoundsFinished / finishedGames : 0,
     bySkill,
     winsBySeat,
+    tacticUses,
+    eventCount,
   };
 }
 

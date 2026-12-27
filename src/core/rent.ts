@@ -5,6 +5,7 @@ import {
   getTile,
   ownsFullGroup,
 } from './board';
+import { getEventRentMultiplier } from './events';
 import { roundMoney } from './money';
 import type { GameState } from './types';
 
@@ -55,6 +56,9 @@ export function calculateRent(
     ) {
       rent *= 1 + CHARACTER_SKILLS.co_sau.monopolyRentBonusRate;
     }
+    if (state.eventsEnabled) {
+      rent *= getEventRentMultiplier(state, tileIndex);
+    }
     return roundMoney(rent);
   }
 
@@ -71,6 +75,9 @@ export function calculateRent(
     let rent = base * mult;
     if (state.skillsEnabled && payer?.skillId === 'chu_tu') {
       rent *= 1 - CHARACTER_SKILLS.chu_tu.stationUtilityRentDiscountRate;
+    }
+    if (state.eventsEnabled) {
+      rent *= getEventRentMultiplier(state, tileIndex);
     }
     return roundMoney(rent);
   }

@@ -4,13 +4,16 @@ import {
   AI_TUNING,
   BOARD_TILES,
   GAME_RULES,
+  TACTIC_RULES,
   type AiDifficulty,
   type AiPersonalityId,
+  type TacticCardId,
 } from '../data';
 import {
   calculateNetWorth,
   calculateRent,
   canBuildOnTile,
+  canDeferCurrentDebt,
   canMortgageTile,
   canSellBuildingOnTile,
   canUnmortgageTile,
@@ -19,6 +22,7 @@ import {
   getChuTuActiveSkillCash,
   getEffectiveBuildCost,
   getEffectivePurchasePrice,
+  getEffectiveTaxAmount,
   getEffectiveUnmortgageCost,
   getMortgageValue,
   getPropertyGroupTiles,
@@ -31,6 +35,7 @@ import {
   ownsFullGroup,
   roundMoney,
   validateAction,
+  validatePayDeferredDebt,
   validateUseActiveSkill,
   type GameAction,
   type GameState,
@@ -674,11 +679,154 @@ export function chooseAiAction(
 
   const reserveCash = computeReserveCash(state, playerId, profile, difficulty);
 
+  // 0a. Pha chỉnh ±1 bước (sau đổ xúc xắc, trước khi di chuyển)
+  if (state.phase === 'step_adjust' && state.pendingStepAdjust) {
+    const pending = state.pendingStepAdjust;
+    const scoreLanding = (steps: number): number => {
+      const targetIdx = (player.position + steps) % GAME_RULES.boardSize;
+      const wrapsGo = player.position + steps >= GAME_RULES.boardSize;
+      const tile = getTile(targetIdx);
+      let score = wrapsGo ? 160 : 0;
+
+      if (tile.kind === 'go_to_jail') {
+        score -= 130;
+      } else if (tile.kind === 'tax') {
+        score -= getEffectiveTaxAmount(state, playerId, tile.amount);
+      } else if (tile.kind === 'go') {
+        score += 40;
+      } else if (isPurchasableTile(tile)) {
+        const prop = state.properties[targetIdx];
+        if (prop.ownerId === null) {
+          if (player.deferredDebt === null && player.cash >= tile.price) {
+            const val = evaluateTileValue(state, playerId, targetIdx, profile, difficulty);
+            score += Math.min(260, Math.max(20, val.estimatedValue - tile.price + (val.completesOwnMonopoly ? 180 : 0)));
+          }
+        } else if (prop.ownerId !== playerId && !prop.mortgaged) {
+          const rent = calculateRent(state, targetIdx, pending.baseSteps, { payerId: playerId });
+          score -= rent * (rent > player.cash * 0.5 ? 1.5 : 1.0);
+        }
+      }
+      return score;
+    };
+
+    if (config.difficulty === 'easy') {
+      const roll = nextFloat(rng);
+      rng = roll.rng;
+      if (roll.value < 0.35) {
+        const pick = nextInt(rng, 0, 1);
+        rng = pick.rng;
+        const delta: -1 | 1 = pick.value === 0 ? -1 : 1;
+        return { action: { type: 'choose_step_adjust', delta }, rng, memory };
+      }
+      return { action: { type: 'choose_step_adjust', delta: 0 }, rng, memory };
+    }
+
+    const baseScore = scoreLanding(pending.baseSteps);
+    const minusScore = scoreLanding(Math.max(1, pending.baseSteps - 1));
+    const plusScore = scoreLanding(pending.baseSteps + 1);
+    const threshold = config.difficulty === 'hard' ? 55 : 105;
+
+    let bestDelta: -1 | 0 | 1 = 0;
+    let bestGain = threshold;
+    if (minusScore - baseScore > bestGain) {
+      bestGain = minusScore - baseScore;
+      bestDelta = -1;
+    }
+    if (plusScore - baseScore > bestGain) {
+      bestGain = plusScore - baseScore;
+      bestDelta = 1;
+    }
+    return { action: { type: 'choose_step_adjust', delta: bestDelta }, rng, memory };
+  }
+
+  // 0b. Pha quyết định dùng thẻ Giảm nửa tiền thuê
+  if (state.phase === 'rent_decision' && state.pendingRentDecision) {
+    const rent = state.pendingRentDecision.fullRent;
+    let useHalf = false;
+    if (config.difficulty === 'easy') {
+      useHalf = rent >= 40;
+    } else if (config.difficulty === 'hard') {
+      useHalf = rent >= 180 || rent > player.cash * 0.35 || player.cash < rent;
+    } else {
+      useHalf = rent >= 140 || rent > player.cash * 0.45 || player.cash < rent;
+    }
+    return {
+      action: useHalf ? { type: 'use_tactic_half_rent' } : { type: 'pay_rent_full' },
+      rng,
+      memory,
+    };
+  }
+
+  // 0c. Pha chọn 1 trong 3 thẻ mưu kế khi qua Xuất phát
+  if (state.phase === 'tactic_choice' && state.pendingTacticOffer) {
+    const options = state.pendingTacticOffer.options;
+    const isFull = player.tacticCards.length >= TACTIC_RULES.maxCards;
+
+    if (config.difficulty === 'easy') {
+      const pick = nextInt(rng, 0, options.length - 1);
+      rng = pick.rng;
+      const chosen = options[pick.value];
+      if (!isFull) {
+        return { action: { type: 'pick_tactic_card', cardId: chosen }, rng, memory };
+      }
+      const repPick = nextInt(rng, 0, player.tacticCards.length);
+      rng = repPick.rng;
+      if (repPick.value >= player.tacticCards.length) {
+        return { action: { type: 'pick_tactic_card', cardId: null }, rng, memory };
+      }
+      return {
+        action: { type: 'pick_tactic_card', cardId: chosen, replaceIndex: repPick.value },
+        rng,
+        memory,
+      };
+    }
+
+    const counts: Record<TacticCardId, number> = {
+      half_rent: 0,
+      step_adjust: 0,
+      defer_debt: 0,
+    };
+    for (const c of player.tacticCards) counts[c] += 1;
+
+    const priority: TacticCardId[] =
+      config.difficulty === 'hard'
+        ? ['half_rent', 'step_adjust', 'defer_debt']
+        : ['half_rent', 'defer_debt', 'step_adjust'];
+
+    const missing = priority.find((c) => counts[c] === 0 && options.includes(c));
+    if (!isFull) {
+      const chosen = missing ?? priority.find((c) => options.includes(c)) ?? options[0];
+      return { action: { type: 'pick_tactic_card', cardId: chosen }, rng, memory };
+    }
+
+    // Đủ 3 thẻ: chỉ đổi nếu thiếu loại ưu tiên hơn và đang giữ bản trùng
+    if (missing) {
+      const dupIdx = player.tacticCards.findIndex((c) => counts[c] >= 2);
+      if (dupIdx >= 0) {
+        return {
+          action: { type: 'pick_tactic_card', cardId: missing, replaceIndex: dupIdx },
+          rng,
+          memory,
+        };
+      }
+    }
+    return { action: { type: 'pick_tactic_card', cardId: null }, rng, memory };
+  }
+
   // 1. Pha xử lý nợ
   if (state.phase === 'debt') {
     const debt = state.pendingDebts[0];
     if (debt && player.cash >= debt.amount) {
       return { action: { type: 'pay_debt' }, rng, memory };
+    }
+    if (debt && canDeferCurrentDebt(state, playerId)) {
+      const shouldDefer =
+        config.difficulty === 'easy'
+          ? player.cash < debt.amount
+          : debt.amount >= 100 || player.cash < debt.amount;
+      if (shouldDefer) {
+        return { action: { type: 'use_tactic_defer_debt' }, rng, memory };
+      }
     }
     const liquidate = pickLiquidationAction(state, playerId);
     if (liquidate && validateAction(state, playerId, liquidate).ok) {
@@ -732,7 +880,10 @@ export function chooseAiAction(
   if (state.phase === 'auction' && state.pendingAuction) {
     const auction = state.pendingAuction;
     const minBid = auction.highestBid + GAME_RULES.auctionMinIncrement;
-    if (player.cash < minBid) {
+    if (
+      (state.tacticsEnabled && player.deferredDebt !== null) ||
+      player.cash < minBid
+    ) {
       return { action: { type: 'pass_bid' }, rng, memory };
     }
 
@@ -795,7 +946,7 @@ export function chooseAiAction(
   if (state.phase === 'buy_decision' && state.pendingBuyTileIndex !== null) {
     const tileIndex = state.pendingBuyTileIndex;
     const tile = getTile(tileIndex);
-    if (!isPurchasableTile(tile)) {
+    if (!isPurchasableTile(tile) || (state.tacticsEnabled && player.deferredDebt !== null)) {
       return { action: { type: 'decline_property' }, rng, memory };
     }
 
@@ -841,6 +992,15 @@ export function chooseAiAction(
 
   // 5. Pha trước khi đổ xúc xắc
   if (state.phase === 'pre_roll') {
+    if (player.deferredDebt && validatePayDeferredDebt(state, playerId).ok) {
+      const dd = player.deferredDebt;
+      const urgent = state.round >= dd.dueRound - 1;
+      const comfortable = player.cash >= dd.amount + Math.round(reserveCash * 0.5);
+      if (urgent || comfortable || config.difficulty === 'hard') {
+        return { action: { type: 'pay_deferred_debt' }, rng, memory };
+      }
+    }
+
     if (player.skillId === 'chu_tu') {
       const skillCheck = considerActiveSkill(state, playerId, config, reserveCash, rng);
       rng = skillCheck.rng;
@@ -904,6 +1064,15 @@ export function chooseAiAction(
 
   // 6. Pha sau khi đi xong
   if (state.phase === 'post_roll') {
+    if (player.deferredDebt && validatePayDeferredDebt(state, playerId).ok) {
+      const dd = player.deferredDebt;
+      const urgent = state.round >= dd.dueRound - 1;
+      const comfortable = player.cash >= dd.amount + Math.round(reserveCash * 0.5);
+      if (urgent || comfortable || config.difficulty === 'hard') {
+        return { action: { type: 'pay_deferred_debt' }, rng, memory };
+      }
+    }
+
     if (player.skillId === 'chu_tu') {
       const skillCheck = considerActiveSkill(state, playerId, config, reserveCash, rng);
       rng = skillCheck.rng;

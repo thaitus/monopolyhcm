@@ -2,6 +2,9 @@ import {
   BOARD_TILES,
   CHARACTER_SKILLS,
   GAME_RULES,
+  TACTIC_CARDS,
+  TACTIC_CARD_IDS,
+  TACTIC_RULES,
   type DeckType,
   type PropertyTileConfig,
 } from '../data';
@@ -13,10 +16,12 @@ import {
   validatePlaceBid,
 } from './auction';
 import {
+  advanceTurnAndResolveDeferredDebts,
   applyDeclareBankruptcy,
   applyPayDebt,
   chargeMultiple,
   chargePlayer,
+  resolveActivePlayerDeferredDebtAfterAuction,
 } from './bankruptcy';
 import {
   canBuildOnTile,
@@ -41,7 +46,6 @@ import {
 } from './cards';
 import {
   addLog,
-  advanceTurnToNextAlivePlayer,
   cloneState,
   getActivePlayer,
   getAlivePlayers,
@@ -65,6 +69,16 @@ import {
   startSkillCooldown,
   validateUseActiveSkill,
 } from './skills';
+import {
+  canDeferCurrentDebt,
+  consumeTacticCard,
+  getHalfRentAmount,
+  maybeEnterTacticChoicePhase,
+  validateChooseStepAdjust,
+  validatePayDeferredDebt,
+  validatePickTacticCard,
+  validateRentDecision,
+} from './tactics';
 import type {
   ActionResult,
   CreateGameOptions,
@@ -125,6 +139,8 @@ export function createGame(options: CreateGameOptions): GameState {
       buyDiscountExpiresRound: null,
       activeBuyDiscount: null,
       bonusRollQueued: false,
+      tacticCards: [],
+      deferredDebt: null,
     })),
     properties,
     bank: {
@@ -142,6 +158,14 @@ export function createGame(options: CreateGameOptions): GameState {
     pendingTrade: null,
     lastDrawnCardId: null,
     skillsEnabled: Boolean(options.skillsEnabled),
+    eventsEnabled: Boolean(options.eventsEnabled),
+    tacticsEnabled: Boolean(options.tacticsEnabled),
+    activeCityEvent: null,
+    upcomingCityEvent: null,
+    lastCityEventId: null,
+    pendingStepAdjust: null,
+    pendingRentDecision: null,
+    pendingTacticOffer: null,
     winnerId: null,
     log: [],
   };
@@ -187,6 +211,18 @@ function awardPassGoBonus(state: GameState, playerId: number): void {
       'skill',
       `${player.name} kích hoạt ${cfg.passiveName}: nhận phiếu giảm 15% (tối đa ${cfg.buyDiscountMax} tr) mua đất trống, hết hạn cuối Vòng ${player.buyDiscountExpiresRound}.`,
       { actorId: playerId },
+    );
+  }
+  if (state.tacticsEnabled && !player.bankrupt && !state.pendingTacticOffer) {
+    state.pendingTacticOffer = {
+      playerId,
+      options: [...TACTIC_CARD_IDS],
+    };
+    addLog(
+      state,
+      'tactic',
+      `${player.name} qua Xuất phát: được chọn 1 trong 3 thẻ mưu kế.`,
+      { actorId: playerId, tileIndex: GAME_RULES.goTileIndex },
     );
   }
 }
@@ -425,6 +461,25 @@ function resolveLanding(
       return;
     }
 
+    if (state.tacticsEnabled && player.tacticCards.includes('half_rent')) {
+      state.pendingRentDecision = {
+        payerId: playerId,
+        ownerId: owner.id,
+        tileIndex: tile.index,
+        fullRent: rent,
+        halfRent: getHalfRentAmount(rent),
+        reason: `Tiền thuê ${tile.name}`,
+      };
+      state.phase = 'rent_decision';
+      addLog(
+        state,
+        'tactic',
+        `${player.name} dừng tại ${tile.name} (thuê ${rent} tr) — có thể dùng thẻ ${TACTIC_CARDS.half_rent.name} còn ${getHalfRentAmount(rent)} tr.`,
+        { actorId: playerId, tileIndex: tile.index, amount: rent },
+      );
+      return;
+    }
+
     addLog(
       state,
       'rent',
@@ -471,6 +526,16 @@ function handleRollDice(state: GameState, playerId: number): void {
       addLog(state, 'jail', `${player.name} đổ đôi nên thoát Trạm kẹt xe (không được đổ thêm).`, {
         actorId: playerId,
       });
+      if (state.tacticsEnabled && player.tacticCards.includes('step_adjust')) {
+        state.pendingStepAdjust = {
+          playerId,
+          dice: rolled.dice,
+          baseSteps: rolled.total,
+          wasJailRelease: true,
+        };
+        state.phase = 'step_adjust';
+        return;
+      }
       movePlayerBySteps(state, playerId, rolled.total);
       resolveLanding(state, playerId, rolled.total);
       return;
@@ -530,6 +595,17 @@ function handleRollDice(state: GameState, playerId: number): void {
     state.extraRollEarned = hadBonusRoll;
   }
 
+  if (state.tacticsEnabled && player.tacticCards.includes('step_adjust')) {
+    state.pendingStepAdjust = {
+      playerId,
+      dice: rolled.dice,
+      baseSteps: rolled.total,
+      wasJailRelease: false,
+    };
+    state.phase = 'step_adjust';
+    return;
+  }
+
   movePlayerBySteps(state, playerId, rolled.total);
   resolveLanding(state, playerId, rolled.total);
 }
@@ -559,6 +635,22 @@ export function validateAction(
       if (state.phase === 'post_roll' && state.extraRollEarned) return { ok: true };
       return { ok: false, error: 'Không thể đổ xúc xắc lúc này.' };
     }
+    case 'choose_step_adjust':
+      return validateChooseStepAdjust(state, playerId, action.delta);
+    case 'pay_rent_full':
+      return validateRentDecision(state, playerId, false);
+    case 'use_tactic_half_rent':
+      return validateRentDecision(state, playerId, true);
+    case 'use_tactic_defer_debt': {
+      if (!canDeferCurrentDebt(state, playerId)) {
+        return { ok: false, error: 'Hiện không thể dùng thẻ Hoãn nợ cho khoản nợ này.' };
+      }
+      return { ok: true };
+    }
+    case 'pay_deferred_debt':
+      return validatePayDeferredDebt(state, playerId);
+    case 'pick_tactic_card':
+      return validatePickTacticCard(state, playerId, action.cardId, action.replaceIndex);
     case 'pay_jail_bail': {
       if (state.phase !== 'pre_roll' || !player.inJail) {
         return { ok: false, error: 'Chỉ trả phí thoát kẹt xe trước khi đổ xúc xắc khi đang bị kẹt.' };
@@ -583,6 +675,12 @@ export function validateAction(
     case 'buy_property': {
       if (state.phase !== 'buy_decision' || state.pendingBuyTileIndex === null) {
         return { ok: false, error: 'Hiện không có ô đất nào chờ mua.' };
+      }
+      if (state.tacticsEnabled && player.deferredDebt !== null) {
+        return {
+          ok: false,
+          error: `Đang có khoản nợ hoãn ${player.deferredDebt.amount} tr (hạn Vòng ${player.deferredDebt.dueRound}), không được mua đất.`,
+        };
       }
       const tile = getTile(state.pendingBuyTileIndex);
       if (!isPurchasableTile(tile)) {
@@ -707,6 +805,130 @@ export function applyAction(
       handleRollDice(state, playerId);
       break;
     }
+    case 'choose_step_adjust': {
+      const pending = state.pendingStepAdjust!;
+      state.pendingStepAdjust = null;
+      const steps = Math.max(1, pending.baseSteps + action.delta);
+      if (action.delta !== 0) {
+        consumeTacticCard(player, 'step_adjust');
+        const dir = action.delta > 0 ? '+1' : '-1';
+        addLog(
+          state,
+          'tactic',
+          `${player.name} dùng thẻ ${TACTIC_CARDS.step_adjust.name} (${dir} bước): đi ${steps} bước thay vì ${pending.baseSteps} bước.`,
+          { actorId: playerId },
+        );
+      }
+      movePlayerBySteps(state, playerId, steps);
+      resolveLanding(state, playerId, pending.baseSteps);
+      break;
+    }
+    case 'pay_rent_full':
+    case 'use_tactic_half_rent': {
+      const pending = state.pendingRentDecision!;
+      state.pendingRentDecision = null;
+      const owner = getPlayerById(state, pending.ownerId);
+      const useHalf = action.type === 'use_tactic_half_rent';
+      const rentToPay = useHalf ? pending.halfRent : pending.fullRent;
+      if (useHalf) {
+        consumeTacticCard(player, 'half_rent');
+        addLog(
+          state,
+          'tactic',
+          `${player.name} dùng thẻ ${TACTIC_CARDS.half_rent.name}: giảm tiền thuê từ ${pending.fullRent} tr còn ${rentToPay} tr.`,
+          { actorId: playerId, tileIndex: pending.tileIndex, amount: rentToPay },
+        );
+      }
+      addLog(
+        state,
+        'rent',
+        `${player.name} phải trả tiền thuê ${rentToPay} triệu cho ${owner?.name ?? 'đối thủ'} tại ${getTile(pending.tileIndex).name}.`,
+        { actorId: playerId, tileIndex: pending.tileIndex, amount: rentToPay },
+      );
+      const paid = chargePlayer(
+        state,
+        playerId,
+        rentToPay,
+        pending.ownerId,
+        pending.reason,
+        'post_roll',
+      );
+      if (paid) {
+        state.phase = 'post_roll';
+      }
+      break;
+    }
+    case 'use_tactic_defer_debt': {
+      const debt = state.pendingDebts.shift()!;
+      consumeTacticCard(player, 'defer_debt');
+      const dueRound = state.round + TACTIC_RULES.deferDebtRounds;
+      player.deferredDebt = {
+        amount: debt.amount,
+        creditorId: debt.creditorId,
+        reason: debt.reason,
+        dueRound,
+      };
+      addLog(
+        state,
+        'tactic',
+        `${player.name} dùng thẻ ${TACTIC_CARDS.defer_debt.name}: hoãn ${debt.amount} tr (${debt.reason}) đến Vòng ${dueRound}. Tạm khóa mua đất & xây nhà.`,
+        { actorId: playerId, amount: debt.amount },
+      );
+      if (state.pendingDebts.length === 0) {
+        const resumePhase = state.debtResumePhase ?? 'post_roll';
+        const resumeIndex = state.debtResumePlayerIndex ?? state.activePlayerIndex;
+        state.debtResumePhase = null;
+        state.debtResumePlayerIndex = null;
+        state.activePlayerIndex = resumeIndex;
+        state.phase = resumePhase;
+      }
+      break;
+    }
+    case 'pay_deferred_debt': {
+      const dd = player.deferredDebt!;
+      player.deferredDebt = null;
+      player.cash -= dd.amount;
+      const creditor =
+        dd.creditorId !== null
+          ? state.players.find((p) => p.id === dd.creditorId && !p.bankrupt) ?? null
+          : null;
+      if (creditor) {
+        creditor.cash += dd.amount;
+      }
+      addLog(
+        state,
+        'tactic',
+        `${player.name} đã trả sớm khoản nợ hoãn ${dd.amount} tr (${dd.reason})${creditor ? ` cho ${creditor.name}` : ' cho ngân hàng'}.`,
+        { actorId: playerId, amount: dd.amount },
+      );
+      break;
+    }
+    case 'pick_tactic_card': {
+      state.pendingTacticOffer = null;
+      if (action.cardId === null) {
+        addLog(state, 'tactic', `${player.name} bỏ qua thẻ mưu kế mới.`, { actorId: playerId });
+      } else if (player.tacticCards.length < TACTIC_RULES.maxCards) {
+        player.tacticCards.push(action.cardId);
+        addLog(
+          state,
+          'tactic',
+          `${player.name} nhận thẻ mưu kế ${TACTIC_CARDS[action.cardId].icon} ${TACTIC_CARDS[action.cardId].name}.`,
+          { actorId: playerId },
+        );
+      } else {
+        const idx = action.replaceIndex!;
+        const oldCard = player.tacticCards[idx];
+        player.tacticCards[idx] = action.cardId;
+        addLog(
+          state,
+          'tactic',
+          `${player.name} đổi thẻ ${TACTIC_CARDS[oldCard].name} lấy ${TACTIC_CARDS[action.cardId].name}.`,
+          { actorId: playerId },
+        );
+      }
+      state.phase = 'post_roll';
+      break;
+    }
     case 'pay_jail_bail': {
       player.cash -= GAME_RULES.jailBail;
       player.inJail = false;
@@ -775,11 +997,19 @@ export function applyAction(
       break;
     }
     case 'place_bid': {
+      const wasBankruptcyAuction = Boolean(state.pendingAuction?.isBankruptcyAuction);
       applyPlaceBid(state, playerId, action.amount);
+      if (wasBankruptcyAuction && state.phase === 'pre_roll') {
+        resolveActivePlayerDeferredDebtAfterAuction(state);
+      }
       break;
     }
     case 'pass_bid': {
+      const wasBankruptcyAuction = Boolean(state.pendingAuction?.isBankruptcyAuction);
       applyPassBid(state, playerId);
+      if (wasBankruptcyAuction && state.phase === 'pre_roll') {
+        resolveActivePlayerDeferredDebtAfterAuction(state);
+      }
       break;
     }
     case 'build_house': {
@@ -984,9 +1214,14 @@ export function applyAction(
       break;
     }
     case 'end_turn': {
-      advanceTurnToNextAlivePlayer(state);
+      advanceTurnAndResolveDeferredDebts(state);
       break;
     }
+  }
+
+  // Nếu người chơi đang giữ lượt đã qua Xuất phát và vừa về pha post_roll -> hỏi chọn thẻ mưu kế
+  if (action.type !== 'pick_tactic_card') {
+    maybeEnterTacticChoicePhase(state);
   }
 
   return { ok: true, state };
@@ -1000,8 +1235,25 @@ export function getAvailableActionTypes(state: GameState): GameAction['type'][] 
 
   const actions: GameAction['type'][] = [];
 
+  if (state.phase === 'step_adjust') {
+    actions.push('choose_step_adjust');
+    return actions;
+  }
+
+  if (state.phase === 'rent_decision') {
+    actions.push('pay_rent_full');
+    if (player.tacticCards.includes('half_rent')) actions.push('use_tactic_half_rent');
+    return actions;
+  }
+
+  if (state.phase === 'tactic_choice') {
+    actions.push('pick_tactic_card');
+    return actions;
+  }
+
   if (state.phase === 'pre_roll') {
     actions.push('roll_dice');
+    if (validatePayDeferredDebt(state, playerId).ok) actions.push('pay_deferred_debt');
     if (validateUseActiveSkill(state, playerId).ok) actions.push('use_active_skill');
     if (player.inJail && player.cash >= GAME_RULES.jailBail) actions.push('pay_jail_bail');
     if (player.inJail && player.jailFreeCards.length > 0) actions.push('use_jail_card');
@@ -1012,7 +1264,7 @@ export function getAvailableActionTypes(state: GameState): GameAction['type'][] 
   if (state.phase === 'buy_decision') {
     if (validateUseActiveSkill(state, playerId).ok) actions.push('use_active_skill');
     const tileIndex = state.pendingBuyTileIndex;
-    if (tileIndex !== null) {
+    if (tileIndex !== null && !(state.tacticsEnabled && player.deferredDebt !== null)) {
       const tile = getTile(tileIndex);
       const priceInfo = getEffectivePurchasePrice(state, playerId, tileIndex);
       if (isPurchasableTile(tile) && player.cash >= priceInfo.finalPrice) {
@@ -1036,6 +1288,7 @@ export function getAvailableActionTypes(state: GameState): GameAction['type'][] 
   if (state.phase === 'debt') {
     const debt = state.pendingDebts[0];
     if (debt && player.cash >= debt.amount) actions.push('pay_debt');
+    if (canDeferCurrentDebt(state, playerId)) actions.push('use_tactic_defer_debt');
     actions.push('sell_building', 'mortgage_property', 'propose_trade', 'declare_bankruptcy');
     return actions;
   }
@@ -1046,6 +1299,7 @@ export function getAvailableActionTypes(state: GameState): GameAction['type'][] 
     } else {
       actions.push('end_turn');
     }
+    if (validatePayDeferredDebt(state, playerId).ok) actions.push('pay_deferred_debt');
     if (validateUseActiveSkill(state, playerId).ok) actions.push('use_active_skill');
     actions.push('build_house', 'sell_building', 'mortgage_property', 'unmortgage_property', 'propose_trade');
     return actions;

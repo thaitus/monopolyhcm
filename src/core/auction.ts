@@ -120,6 +120,12 @@ export function validatePlaceBid(
   if (!player || player.bankrupt) {
     return { ok: false, error: 'Người chơi không hợp lệ.' };
   }
+  if (state.tacticsEnabled && player.deferredDebt !== null) {
+    return {
+      ok: false,
+      error: `Đang có khoản nợ hoãn ${player.deferredDebt.amount} tr (hạn Vòng ${player.deferredDebt.dueRound}), không được mua đất.`,
+    };
+  }
   if (!Number.isInteger(amount) || amount <= 0) {
     return { ok: false, error: 'Giá đấu phải là số nguyên dương (đơn vị: triệu).' };
   }

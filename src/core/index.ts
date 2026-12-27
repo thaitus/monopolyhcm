@@ -8,5 +8,7 @@ export * from './auction';
 export * from './trade';
 export * from './bankruptcy';
 export * from './skills';
+export * from './events';
+export * from './tactics';
 export * from './helpers';
 export * from './rules';
