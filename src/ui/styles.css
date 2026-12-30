@@ -105,7 +105,7 @@ body {
 .side-players-slot {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 32px;
   flex: 0 0 auto;
 }
 
@@ -113,7 +113,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 14px;
+  gap: 6px;
+  padding: 8px 10px;
   background: var(--surface);
   border: 2.5px solid var(--border-main);
   border-radius: 14px;
@@ -124,21 +125,26 @@ body {
 .game-meta-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 14px;
+  flex-wrap: nowrap;
+  gap: 5px;
+  font-size: 13px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .meta-pill {
   background: #e0f2fe;
   color: var(--primary-hover);
   border: 1.5px solid #7dd3fc;
-  padding: 3px 10px;
+  padding: 3px 8px;
   border-radius: 999px;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .bank-pill {
@@ -812,17 +818,17 @@ body {
 /* Bong bóng thoại AI dạng nổi nằm trọn trong khe trống 28px trên đỉnh thẻ (không đè tên hay thẻ khác!) */
 .ai-speech-bubble {
   position: absolute;
-  top: -25px;
+  top: -23px;
   left: 10px;
   right: 10px;
-  height: 22px;
+  height: 20px;
   z-index: 35;
   pointer-events: none;
   background: #fffbeb;
-  border: 2px solid var(--turn);
+  border: 1.8px solid var(--turn);
   border-radius: 999px;
   padding: 0 10px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   color: #78350f;
   line-height: 18px;
@@ -837,13 +843,13 @@ body {
 .ai-speech-bubble::before {
   content: '';
   position: absolute;
-  bottom: -6px;
+  bottom: -5px;
   left: 30px;
-  width: 9px;
-  height: 9px;
+  width: 7px;
+  height: 7px;
   background: #fffbeb;
-  border-right: 2px solid var(--turn);
-  border-bottom: 2px solid var(--turn);
+  border-right: 1.8px solid var(--turn);
+  border-bottom: 1.8px solid var(--turn);
   transform: rotate(45deg);
 }
 
@@ -2541,7 +2547,15 @@ body {
 .side-header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.side-header-actions .btn {
+  white-space: nowrap;
+  padding: 5px 8px;
+  font-size: 12.5px;
 }
 
 .setup-modal-card {
@@ -2838,5 +2852,529 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ==================== CAMPAIGN (6B phần 2) ==================== */
+
+.setup-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  background: #f1f5f9;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
+}
+
+.setup-mode-tab {
+  font-family: var(--font-title);
+  font-size: 16px;
+  font-weight: 800;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 2px solid transparent;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.setup-mode-tab:hover {
+  color: var(--border-main);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.setup-mode-tab.active {
+  background: #ffffff;
+  color: var(--border-main);
+  border-color: var(--primary);
+  box-shadow: 0 3px 8px rgba(30, 41, 59, 0.12);
+}
+
+.camp-chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.camp-chapter-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 2px solid #cbd5e1;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.camp-chapter-card:hover:not(:disabled) {
+  border-color: #0ea5e9;
+  transform: translateY(-1px);
+}
+
+.camp-chapter-card.selected {
+  border-color: #0284c7;
+  background: #f0f9ff;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+.camp-chapter-card.locked {
+  background: #f1f5f9;
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.camp-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.camp-num {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.camp-status {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.camp-status.status-done {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.camp-status.status-open {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.camp-status.status-lock {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.camp-card-name {
+  font-family: var(--font-title);
+  font-size: 16.5px;
+  font-weight: 800;
+  color: var(--border-main);
+  line-height: 1.15;
+}
+
+.camp-card-meta {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.camp-detail-panel {
+  background: #f8fafc;
+  border: 2px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 12px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.camp-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.camp-detail-title {
+  font-family: var(--font-title);
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--border-main);
+  margin: 0;
+}
+
+.camp-detail-story {
+  font-size: 13px;
+  color: #334155;
+  margin: 2px 0 0;
+  line-height: 1.35;
+}
+
+.camp-detail-stats {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.camp-stat-pill {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  color: #1e293b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.camp-info-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.camp-info-box {
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.camp-info-label {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--border-main);
+}
+
+.camp-info-desc {
+  font-size: 12px;
+  color: #475569;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.camp-opponents-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.camp-opp-label {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #334155;
+}
+
+.camp-opp-pill {
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2px solid #cbd5e1;
+  color: #1e293b;
+}
+
+.camp-player-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 11px;
+}
+
+.camp-player-row img {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2.5px solid var(--border-main);
+  object-fit: cover;
+  object-position: center 12%;
+  flex-shrink: 0;
+}
+
+.camp-player-fields {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.save-badge.badge-campaign {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+
+/* Campaign objective bar during match */
+#hud-campaign-host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 7;
+}
+
+.campaign-objective-bar {
+  position: absolute;
+  left: 603px;
+  top: 266px;
+  width: 714px;
+  min-height: 60px;
+  padding: 7px 14px;
+  border-radius: 13px;
+  border: 2.5px solid #0284c7;
+  background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%);
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.16);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.campaign-objective-bar.has-event-banner {
+  top: 342px;
+  min-height: 54px;
+  padding: 6px 14px;
+}
+
+.camp-obj-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex-shrink: 0;
+  min-width: 170px;
+}
+
+.camp-obj-badge {
+  font-family: var(--font-title);
+  font-size: 15px;
+  font-weight: 800;
+  color: #0c4a6e;
+  line-height: 1.1;
+}
+
+.camp-obj-rounds {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.camp-obj-rounds.is-urgent {
+  color: #dc2626;
+}
+
+.camp-obj-progress-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.camp-obj-progress-text {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.camp-obj-subgoal {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1.5px solid #93c5fd;
+  color: #1e3a8a;
+  white-space: nowrap;
+}
+
+.camp-obj-subgoal.is-met {
+  background: #dcfce7;
+  border-color: #22c55e;
+  color: #166534;
+}
+
+.camp-obj-bar-track {
+  width: 100%;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: 999px;
+  border: 1.5px solid #7dd3fc;
+  overflow: hidden;
+}
+
+.camp-obj-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0284c7 0%, #38bdf8 100%);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.camp-obj-bar-fill.is-met {
+  background: linear-gradient(90deg, #16a34a 0%, #4ade80 100%);
+}
+
+/* Dialogue & Campaign Game Over */
+.campaign-dialogue-card {
+  gap: 12px;
+}
+
+.campaign-dialogue-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.campaign-chip-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1.5px solid #f59e0b;
+}
+
+.campaign-dialogue-step {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid #cbd5e1;
+  white-space: nowrap;
+}
+
+.campaign-dialogue-rule {
+  font-size: 13px;
+  color: #1e293b;
+  background: #f0f9ff;
+  border: 1.5px solid #bae6fd;
+  border-radius: 10px;
+  padding: 8px 12px;
+  line-height: 1.35;
+}
+
+.campaign-dialogue-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #fffbeb;
+  border: 2.5px solid #fbbf24;
+}
+
+.campaign-dialogue-box.is-compact {
+  padding: 10px 12px;
+  gap: 11px;
+}
+
+.campaign-dialogue-avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 3px solid var(--border-main);
+  object-fit: cover;
+  object-position: center 12%;
+  flex-shrink: 0;
+}
+
+.campaign-dialogue-avatar.sm {
+  width: 52px;
+  height: 52px;
+}
+
+.campaign-dialogue-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.campaign-dialogue-speaker {
+  font-family: var(--font-title);
+  font-size: 16.5px;
+  font-weight: 800;
+}
+
+.campaign-dialogue-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1e293b;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+.campaign-dialogue-goal {
+  font-size: 13px;
+  color: #0f172a;
+  background: #ecfdf5;
+  border: 1.5px solid #6ee7b7;
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.campaign-goal-meta {
+  color: #065f46;
+  font-weight: 700;
+}
+
+.camp-gameover-eyebrow {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 12px;
+  border-radius: 999px;
+  align-self: center;
+}
+
+.camp-gameover-eyebrow.is-win {
+  background: #dcfce7;
+  color: #166534;
+  border: 1.5px solid #22c55e;
+}
+
+.camp-gameover-eyebrow.is-lose {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1.5px solid #ef4444;
+}
+
+.camp-unlock-banner {
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 9px 14px;
+  border-radius: 11px;
+  background: #fef3c7;
+  border: 2px solid #f59e0b;
+  color: #78350f;
+}
+
+.camp-unlock-banner.is-crown {
+  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+  border-color: #d97706;
+}
+
+.camp-gameover-dialogues {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }

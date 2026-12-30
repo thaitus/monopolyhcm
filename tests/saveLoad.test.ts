@@ -21,6 +21,8 @@ import { chooseAiAction, pickAiDialogue, type AiTurnMemory } from '../src/ai';
 import {
   deleteSaveSlot,
   listAllSaveSlots,
+  markCampaignChapterCompleted,
+  readCampaignProgress,
   readSaveSlot,
   writeSaveSlot,
 } from '../src/ui/storage';
@@ -330,5 +332,88 @@ describe('Đợt 6A: Chọn nhân vật tự do & Lưu/Tải ván đấu có phi
     expect(readSaveSlot(2, storage).status).toBe('empty');
     expect(writeSaveSlot(3, save1, storage).ok).toBe(true);
     expect(readSaveSlot(3, storage).status).toBe('ready');
+  });
+
+  it('lưu và tải lại giữa ván chiến dịch (3 người ở C1) khớp nguyên trạng và từ chối dữ liệu campaign hỏng', () => {
+    const seats: SavedSeatConfig[] = [
+      { characterId: 'player_main', isAi: false, personality: 'chu_tu', difficulty: 'normal' },
+      { characterId: 'chu_tu', isAi: true, personality: 'chu_tu', difficulty: 'easy' },
+      { characterId: 'co_sau', isAi: true, personality: 'co_sau', difficulty: 'easy' },
+    ];
+    const startState = createGame({
+      seed: 202662,
+      campaignChapterId: 'c1_suburbs',
+      campaignHumanPlayerId: 0,
+      players: [
+        { name: 'Minh', skillId: 'player_main' },
+        { name: 'Chú Tư', skillId: 'chu_tu' },
+        { name: 'Cô Sáu', skillId: 'co_sau' },
+      ],
+    });
+
+    const midRun = stepAiGame(startState, seats, createRngState(777), [undefined, undefined, undefined], 25);
+    const save = createGameSaveEnvelope({
+      state: midRun.state,
+      seats,
+      aiRng: midRun.aiRng,
+      aiMemories: serializeMemories(midRun.memories),
+      seed: 202662,
+    });
+    expect(save.summary.campaignChapterId).toBe('c1_suburbs');
+    expect(save.summary.totalPlayers).toBe(3);
+
+    const parsed = parseGameSave(serializeGameSave(save));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.save.state.campaign).toEqual(midRun.state.campaign);
+    expect(parsed.save.summary.campaignChapterId).toBe('c1_suburbs');
+
+    const contOriginal = stepAiGame(midRun.state, seats, midRun.aiRng, midRun.memories, 20);
+    const contLoaded = stepAiGame(
+      parsed.save.state,
+      parsed.save.seats,
+      parsed.save.aiRng,
+      deserializeMemories(parsed.save.aiMemories, 3),
+      20,
+    );
+    expect(contLoaded.actions).toEqual(contOriginal.actions);
+    expect(contLoaded.state.rng).toEqual(contOriginal.state.rng);
+    expect(contLoaded.state.campaign).toEqual(contOriginal.state.campaign);
+
+    // Từ chối khi dữ liệu campaign bị sửa hỏng
+    const badChapter = structuredClone(save);
+    if (badChapter.state.campaign) {
+      (badChapter.state.campaign as { chapterId: string }).chapterId = 'c99_unknown';
+    }
+    expect(parseGameSave(JSON.stringify(badChapter)).ok).toBe(false);
+  });
+
+  it('lưu và mở khóa tuần tự các chương chiến dịch, tự hồi phục khi dữ liệu lưu bị hỏng', () => {
+    const storage = new MemoryStorage();
+    const initial = readCampaignProgress(storage);
+    expect(initial.unlockedChapterIds).toEqual(['c1_suburbs']);
+    expect(initial.completedChapterIds).toEqual([]);
+
+    const afterC1 = markCampaignChapterCompleted('c1_suburbs', storage);
+    expect(afterC1.newlyUnlockedChapterId).toBe('c2_cholon');
+    expect(afterC1.progress.completedChapterIds).toEqual(['c1_suburbs']);
+    expect(afterC1.progress.unlockedChapterIds).toEqual(['c1_suburbs', 'c2_cholon']);
+
+    // Thắng lại C1 không báo mở khóa lại C2
+    const replayC1 = markCampaignChapterCompleted('c1_suburbs', storage);
+    expect(replayC1.newlyUnlockedChapterId).toBeNull();
+    expect(replayC1.progress.unlockedChapterIds).toEqual(['c1_suburbs', 'c2_cholon']);
+
+    const afterC2 = markCampaignChapterCompleted('c2_cholon', storage);
+    expect(afterC2.newlyUnlockedChapterId).toBe('c3_riverside');
+    expect(readCampaignProgress(storage).unlockedChapterIds).toEqual([
+      'c1_suburbs',
+      'c2_cholon',
+      'c3_riverside',
+    ]);
+
+    // Dữ liệu hỏng -> hồi phục an toàn về mặc định (chỉ mở C1)
+    storage.setItem('tpsg_campaign_progress', '{broken-json');
+    expect(readCampaignProgress(storage).unlockedChapterIds).toEqual(['c1_suburbs']);
   });
 });

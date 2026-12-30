@@ -1,4 +1,8 @@
 import {
+  CAMPAIGN_CHAPTER_IDS,
+  type CampaignChapterId,
+} from '../data';
+import {
   parseGameSave,
   serializeGameSave,
   type GameSaveEnvelope,
@@ -175,4 +179,122 @@ export function importSaveFromFile(file: File): Promise<ParseSaveResult> {
     };
     reader.readAsText(file, 'utf-8');
   });
+}
+
+export const CAMPAIGN_PROGRESS_VERSION = 1;
+const CAMPAIGN_PROGRESS_KEY = 'tpsg_campaign_progress';
+const VALID_CHAPTER_ID_SET: ReadonlySet<CampaignChapterId> = new Set(CAMPAIGN_CHAPTER_IDS);
+
+export interface CampaignProgress {
+  version: number;
+  unlockedChapterIds: CampaignChapterId[];
+  completedChapterIds: CampaignChapterId[];
+}
+
+export function createDefaultCampaignProgress(): CampaignProgress {
+  return {
+    version: CAMPAIGN_PROGRESS_VERSION,
+    unlockedChapterIds: [CAMPAIGN_CHAPTER_IDS[0]],
+    completedChapterIds: [],
+  };
+}
+
+export function getNextCampaignChapterId(
+  chapterId: CampaignChapterId,
+): CampaignChapterId | null {
+  const idx = CAMPAIGN_CHAPTER_IDS.indexOf(chapterId);
+  if (idx < 0 || idx >= CAMPAIGN_CHAPTER_IDS.length - 1) return null;
+  return CAMPAIGN_CHAPTER_IDS[idx + 1];
+}
+
+export function readCampaignProgress(
+  storage: Storage | null = getDefaultStorage(),
+): CampaignProgress {
+  if (!storage) return createDefaultCampaignProgress();
+
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(CAMPAIGN_PROGRESS_KEY);
+  } catch {
+    return createDefaultCampaignProgress();
+  }
+  if (!raw || raw.trim() === '') return createDefaultCampaignProgress();
+
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return createDefaultCampaignProgress();
+    }
+    const obj = parsed as Record<string, unknown>;
+    if (obj.version !== CAMPAIGN_PROGRESS_VERSION) {
+      return createDefaultCampaignProgress();
+    }
+    const unlockedRaw = Array.isArray(obj.unlockedChapterIds) ? obj.unlockedChapterIds : [];
+    const completedRaw = Array.isArray(obj.completedChapterIds) ? obj.completedChapterIds : [];
+
+    const unlockedSet = new Set<CampaignChapterId>([CAMPAIGN_CHAPTER_IDS[0]]);
+    for (const id of unlockedRaw) {
+      if (typeof id === 'string' && VALID_CHAPTER_ID_SET.has(id as CampaignChapterId)) {
+        unlockedSet.add(id as CampaignChapterId);
+      }
+    }
+
+    const completedSet = new Set<CampaignChapterId>();
+    for (const id of completedRaw) {
+      if (typeof id === 'string' && VALID_CHAPTER_ID_SET.has(id as CampaignChapterId)) {
+        completedSet.add(id as CampaignChapterId);
+        unlockedSet.add(id as CampaignChapterId);
+      }
+    }
+
+    return {
+      version: CAMPAIGN_PROGRESS_VERSION,
+      unlockedChapterIds: CAMPAIGN_CHAPTER_IDS.filter((id) => unlockedSet.has(id)),
+      completedChapterIds: CAMPAIGN_CHAPTER_IDS.filter((id) => completedSet.has(id)),
+    };
+  } catch {
+    return createDefaultCampaignProgress();
+  }
+}
+
+export function writeCampaignProgress(
+  progress: CampaignProgress,
+  storage: Storage | null = getDefaultStorage(),
+): { ok: true } | { ok: false; error: string } {
+  if (!storage) {
+    return { ok: false, error: 'Trình duyệt hiện tại không cho phép lưu tiến trình chiến dịch.' };
+  }
+  try {
+    storage.setItem(CAMPAIGN_PROGRESS_KEY, JSON.stringify(progress));
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Không thể lưu tiến trình chiến dịch vào bộ nhớ trình duyệt.' };
+  }
+}
+
+export function markCampaignChapterCompleted(
+  chapterId: CampaignChapterId,
+  storage: Storage | null = getDefaultStorage(),
+): { progress: CampaignProgress; newlyUnlockedChapterId: CampaignChapterId | null } {
+  const current = readCampaignProgress(storage);
+  const unlockedSet = new Set<CampaignChapterId>(current.unlockedChapterIds);
+  const completedSet = new Set<CampaignChapterId>(current.completedChapterIds);
+
+  unlockedSet.add(chapterId);
+  completedSet.add(chapterId);
+
+  const nextId = getNextCampaignChapterId(chapterId);
+  let newlyUnlockedChapterId: CampaignChapterId | null = null;
+  if (nextId && !unlockedSet.has(nextId)) {
+    unlockedSet.add(nextId);
+    newlyUnlockedChapterId = nextId;
+  }
+
+  const updated: CampaignProgress = {
+    version: CAMPAIGN_PROGRESS_VERSION,
+    unlockedChapterIds: CAMPAIGN_CHAPTER_IDS.filter((id) => unlockedSet.has(id)),
+    completedChapterIds: CAMPAIGN_CHAPTER_IDS.filter((id) => completedSet.has(id)),
+  };
+  writeCampaignProgress(updated, storage);
+  return { progress: updated, newlyUnlockedChapterId };
 }

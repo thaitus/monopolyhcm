@@ -1,10 +1,10 @@
 import { BOARD_TILES, GAME_RULES, PROPERTY_GROUPS, type PropertyGroupId } from '../data';
 import {
-  calculateNetWorth,
   canMortgageTile,
   canSellBuildingOnTile,
   canUnmortgageTile,
   countOwnedInGroup,
+  getDisplayNetWorth,
   getEffectiveUnmortgageCost,
   getMortgageValue,
   getPropertyGroupTiles,
@@ -501,7 +501,7 @@ export function buildAssetSummary(state: GameState, playerId: number): AssetSumm
     playerId: player.id,
     playerName: player.name,
     cash: player.cash,
-    netWorth: calculateNetWorth(state, player.id),
+    netWorth: getDisplayNetWorth(state, player.id),
     totalOwned: rows.length,
     mortgagedCount,
     immediateMortgageTotal,

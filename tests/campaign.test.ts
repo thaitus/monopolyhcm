@@ -7,16 +7,21 @@ import {
 } from '../src/data';
 import {
   applyAction,
+  buildSaveSummary,
   calculateCampaignNetWorth,
+  calculateNetWorth,
   calculateRent,
   checkAndSetCampaignEnd,
   createGame,
+  getDisplayNetWorth,
   getEffectiveBuildCost,
   getEffectiveEventIntervalRounds,
   getEffectivePassGoBonus,
   getEffectiveTaxAmount,
   meetsCampaignMilestone,
+  type SavedSeatConfig,
 } from '../src/core';
+import { buildAssetSummary } from '../src/ui/dialogModels';
 
 const THREE_PLAYERS = [
   { name: 'Minh', skillId: 'player_main' as const },
@@ -214,5 +219,45 @@ describe('Dữ liệu và luật Chiến dịch (6B phần 1 - theo thiết kế
     expect(getEffectivePassGoBonus(state)).toBe(GAME_RULES.passGoBonus);
     expect(getEffectiveTaxAmount(state, 0, 200)).toBe(200);
     expect(getEffectiveEventIntervalRounds(state)).toBe(5);
+  });
+
+  it('thống nhất công thức Tổng tài sản (thẻ, mục tiêu, xếp hạng, file lưu) và định dạng số có dấu chấm', () => {
+    const c1 = createGame({ seed: 208, players: THREE_PLAYERS, campaignChapterId: 'c1_suburbs' });
+    // Chú Tư sở hữu đủ nhóm N1 (Củ Chi 60, Nhà Bè 60, giá nhà 50), có 1 cao ốc (=5*50=250) trên Củ Chi
+    c1.players[1].cash = 2000;
+    c1.properties[1].ownerId = 1;
+    c1.properties[1].hasHotel = true;
+    c1.properties[3].ownerId = 1;
+
+    // Công thức Chiến dịch (đúng): 2000 + 60 + 60 + 250 = 2370 (còn calculateNetWorth cũ chỉ tính 50% nhà = 2245)
+    expect(calculateCampaignNetWorth(c1, 1)).toBe(2370);
+    expect(calculateNetWorth(c1, 1)).toBe(2245);
+    expect(getDisplayNetWorth(c1, 1)).toBe(2370);
+
+    const seats: SavedSeatConfig[] = [
+      { characterId: 'player_main', isAi: false, personality: 'chu_tu', difficulty: 'normal' },
+      { characterId: 'chu_tu', isAi: true, personality: 'chu_tu', difficulty: 'easy' },
+      { characterId: 'co_sau', isAi: true, personality: 'co_sau', difficulty: 'easy' },
+    ];
+    // Kiểm tra file lưu và bảng tài sản dùng chung đúng công thức Chiến dịch
+    c1.players[0].cash = 3523;
+    c1.properties[6].ownerId = 0; // Hóc Môn 100
+    c1.properties[8].ownerId = 0; // Quận 12 100
+    c1.properties[9].ownerId = 0; // Bình Tân 100
+    const expectedHumanWorth = 3523 + 300;
+    expect(getDisplayNetWorth(c1, 0)).toBe(expectedHumanWorth);
+    expect(buildSaveSummary(c1, seats).humanNetWorth).toBe(expectedHumanWorth);
+    expect(buildAssetSummary(c1, 0)?.netWorth).toBe(expectedHumanWorth);
+
+    // Kết thúc thắng -> câu endReason có dấu chấm ngăn cách hàng nghìn: "3.823 triệu"
+    expect(checkAndSetCampaignEnd(c1)).toBe(true);
+    expect(c1.campaign?.endReason).toContain('3.823 triệu');
+    expect(c1.campaign?.endReason).not.toContain('3823 triệu');
+
+    // Ở chế độ tự do: getDisplayNetWorth khớp calculateNetWorth
+    const free = createGame({ seed: 209, players: FOUR_PLAYERS });
+    free.properties[1].ownerId = 0;
+    free.properties[1].hasHotel = true;
+    expect(getDisplayNetWorth(free, 0)).toBe(calculateNetWorth(free, 0));
   });
 });

@@ -30,6 +30,8 @@ import {
   downloadSaveFile,
   importSaveFromFile,
   listAllSaveSlots,
+  markCampaignChapterCompleted,
+  readCampaignProgress,
   readSaveSlot,
   writeSaveSlot,
   type SaveSlotId,
@@ -118,6 +120,7 @@ export class GameController {
       onExportCurrentSave: () => this.handleExportCurrentSave(),
       onExportSlotSave: (slotId) => this.handleExportSlotSave(slotId),
       onImportSaveFile: (file) => this.handleImportSaveFile(file),
+      onGetCampaignProgress: () => readCampaignProgress(),
     });
 
     this.scene = new BoardScene({
@@ -291,6 +294,7 @@ export class GameController {
     this.aiSpeech = {};
     this.state = cloneState(save.state);
 
+    this.hud.setNewlyUnlockedChapterId(null);
     this.hud.setPlayerCharacters(this.seatCharacters);
     this.hud.closeAllOverlaysForLoadedGame();
     this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
@@ -476,6 +480,7 @@ export class GameController {
     this.selectedTileIndex = null;
     this.pendingHumanTradeDraft = null;
     this.dismissCardToast();
+    this.hud.setNewlyUnlockedChapterId(null);
     this.hud.setPlayerCharacters(this.seatCharacters);
     this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
 
@@ -484,6 +489,8 @@ export class GameController {
       skillsEnabled: payload.skillsEnabled,
       eventsEnabled: payload.eventsEnabled,
       tacticsEnabled: payload.tacticsEnabled,
+      campaignChapterId: payload.campaignChapterId ?? null,
+      campaignHumanPlayerId: payload.campaignChapterId ? 0 : undefined,
       players: payload.names.map((name, idx) => ({
         name,
         skillId: payload.slots[idx]?.characterId ?? null,
@@ -544,6 +551,15 @@ export class GameController {
 
     this.errorMessage = null;
     this.state = result.state;
+
+    if (
+      prevState.phase !== 'game_over' &&
+      this.state.phase === 'game_over' &&
+      this.state.campaign?.outcome === 'win'
+    ) {
+      const unlockRes = markCampaignChapterCompleted(this.state.campaign.chapterId);
+      this.hud.setNewlyUnlockedChapterId(unlockRes.newlyUnlockedChapterId);
+    }
 
     const newLogs = this.state.log.slice(prevLogLen);
     const newCardLogged = newLogs.some((entry) => entry.type === 'card');

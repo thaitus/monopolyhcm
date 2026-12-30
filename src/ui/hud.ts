@@ -1,6 +1,9 @@
 import {
   AI_DIFFICULTIES,
   BOARD_TILES,
+  CAMPAIGN_CHAPTERS,
+  CAMPAIGN_CHAPTER_IDS,
+  CAMPAIGN_ESTIMATION,
   CHARACTER_SKILLS,
   DEFAULT_CHARACTERS,
   GAME_RULES,
@@ -10,12 +13,13 @@ import {
   type AiDifficulty,
   type AiExpression,
   type AiPersonalityId,
+  type CampaignChapterId,
+  type CampaignDialogueLine,
   type CharacterConfig,
   type TacticCardId,
   type TileConfig,
 } from '../data';
 import {
-  calculateNetWorth,
   calculateRent,
   canBuildOnTile,
   canDeferCurrentDebt,
@@ -23,7 +27,10 @@ import {
   canSellBuildingOnTile,
   canUnmortgageTile,
   characterIdToAiPersonality,
+  countOwnedFullGroups,
+  countOwnedStations,
   countOwnedStationsAndUtilities,
+  countPlayerBuildings,
   createDefaultSeatDrafts,
   findNearestTileIndex,
   getActiveCityEventInfo,
@@ -31,6 +38,7 @@ import {
   getCharacterConfigById,
   getChuTuActiveSkillCash,
   getDecisionPlayerId,
+  getDisplayNetWorth,
   getEffectiveBuildCost,
   getEffectivePurchasePrice,
   getEffectiveUnmortgageCost,
@@ -45,6 +53,7 @@ import {
   getUpcomingCityEventInfo,
   isPropertyTile,
   isPurchasableTile,
+  ownsFullGroup,
   swapSeatCharacter,
   validatePayDeferredDebt,
   validateUseActiveSkill,
@@ -58,7 +67,12 @@ import {
 } from '../core';
 import { getCharacterPortraitSrc } from '../assets/portraits';
 import { CARD_SLOT_RECT } from '../game/layout';
-import type { SaveSlotEntry, SaveSlotId } from './storage';
+import {
+  getNextCampaignChapterId,
+  type CampaignProgress,
+  type SaveSlotEntry,
+  type SaveSlotId,
+} from './storage';
 import {
   buildAssetSummary,
   buildAuctionViewModel,
@@ -96,6 +110,7 @@ export interface StartGamePayload {
   skillsEnabled: boolean;
   eventsEnabled: boolean;
   tacticsEnabled: boolean;
+  campaignChapterId?: CampaignChapterId | null;
 }
 
 export interface HudCallbacks {
@@ -115,6 +130,7 @@ export interface HudCallbacks {
   onExportCurrentSave: () => { ok: true } | { ok: false; error: string };
   onExportSlotSave: (slotId: SaveSlotId) => { ok: true } | { ok: false; error: string };
   onImportSaveFile: (file: File) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onGetCampaignProgress: () => CampaignProgress;
 }
 
 function escapeHtml(text: string): string {
@@ -160,6 +176,7 @@ export class HudOverlay {
   private drawerHost!: HTMLElement;
   private toastHost!: HTMLElement;
   private eventHost!: HTMLElement;
+  private campaignHost!: HTMLElement;
 
   private lastLogLength = 0;
   private customBidAmount: number | null = null;
@@ -178,6 +195,14 @@ export class HudOverlay {
   private setupTacticsEnabled = true;
   private setupSeed = Math.floor(100000 + Math.random() * 899999);
   private setupAdvancedOpen = false;
+  private setupMode: 'free' | 'campaign' = 'free';
+  private setupSelectedChapterId: CampaignChapterId = 'c1_suburbs';
+  private setupCampaignCharId: CharacterId = 'player_main';
+  private setupCampaignPlayerName = DEFAULT_CHARACTERS[0].defaultName;
+  private pendingIntroPayload: StartGamePayload | null = null;
+  private pendingIntroChapterId: CampaignChapterId | null = null;
+  private pendingIntroLineIndex = 0;
+  private lastNewlyUnlockedChapterId: CampaignChapterId | null = null;
   private saveModalOpen = false;
   private saveModalFromSetup = false;
   private saveModalFeedback: { kind: 'success' | 'error'; message: string } | null = null;
@@ -224,6 +249,7 @@ export class HudOverlay {
   isBlockingModalOpen(): boolean {
     return (
       this.setupOpen ||
+      this.pendingIntroPayload !== null ||
       this.saveModalOpen ||
       this.assetModalOpen ||
       this.tradeModalOpen ||
@@ -234,6 +260,9 @@ export class HudOverlay {
 
   closeAllOverlaysForLoadedGame(): void {
     this.setupOpen = false;
+    this.pendingIntroPayload = null;
+    this.pendingIntroChapterId = null;
+    this.pendingIntroLineIndex = 0;
     this.saveModalOpen = false;
     this.saveModalFromSetup = false;
     this.saveModalFeedback = null;
@@ -276,6 +305,7 @@ export class HudOverlay {
         </div>
       </div>
 
+      <div id="hud-campaign-host"></div>
       <div id="hud-event-host"></div>
       <div id="hud-drawer-host"></div>
       <div id="hud-toast-host"></div>
@@ -287,15 +317,170 @@ export class HudOverlay {
     this.logList = this.root.querySelector('#hud-log')!;
     this.actionStatus = this.root.querySelector('#hud-action-status')!;
     this.actionButtons = this.root.querySelector('#hud-action-buttons')!;
+    this.campaignHost = this.root.querySelector('#hud-campaign-host')!;
     this.eventHost = this.root.querySelector('#hud-event-host')!;
     this.modalHost = this.root.querySelector('#hud-modal-host')!;
     this.drawerHost = this.root.querySelector('#hud-drawer-host')!;
     this.toastHost = this.root.querySelector('#hud-toast-host')!;
   }
 
+  setNewlyUnlockedChapterId(chapterId: CampaignChapterId | null): void {
+    this.lastNewlyUnlockedChapterId = chapterId;
+  }
+
+  private getSpeakerPortraitByName(speakerName: string): { src: string; color: string; accent: string } {
+    const matched =
+      DEFAULT_CHARACTERS.find(
+        (c) =>
+          speakerName.toLowerCase().includes(c.defaultName.toLowerCase()) ||
+          c.defaultName.toLowerCase().includes(speakerName.toLowerCase()),
+      ) ?? DEFAULT_CHARACTERS[0];
+    return {
+      src: this.catalogPortraits[matched.id] ?? '',
+      color: matched.color,
+      accent: matched.accentColor,
+    };
+  }
+
+  private renderIntroDialogueModal(): void {
+    const chapterId = this.pendingIntroChapterId;
+    const payload = this.pendingIntroPayload;
+    if (!chapterId || !payload) return;
+    const cfg = CAMPAIGN_CHAPTERS[chapterId];
+    const lines = cfg.introDialogue;
+    const idx = Math.max(0, Math.min(lines.length - 1, this.pendingIntroLineIndex));
+    const currentLine: CampaignDialogueLine = lines[idx] ?? {
+      speaker: 'Minh Sài Gòn',
+      text: cfg.storySummary,
+    };
+    const isLast = idx >= lines.length - 1;
+    const portrait = this.getSpeakerPortraitByName(currentLine.speaker);
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card wide campaign-dialogue-card">
+          <div class="campaign-dialogue-head">
+            <div>
+              <span class="campaign-chip-badge">CHIẾN DỊCH • CHƯƠNG ${cfg.chapterNumber}</span>
+              <h2 class="modal-title" style="text-align:left;margin:4px 0 0;">${escapeHtml(cfg.title)}</h2>
+            </div>
+            <span class="campaign-dialogue-step">Thoại ${idx + 1}/${lines.length}</span>
+          </div>
+
+          <div class="campaign-dialogue-rule">
+            <strong>Luật riêng (${escapeHtml(cfg.specialRuleName)}):</strong> ${escapeHtml(cfg.specialRuleDescription)}
+          </div>
+
+          <div class="campaign-dialogue-box">
+            <img class="campaign-dialogue-avatar" src="${portrait.src}" alt="${escapeHtml(currentLine.speaker)}" style="border-color:${portrait.color};background:${portrait.accent};" />
+            <div class="campaign-dialogue-body">
+              <div class="campaign-dialogue-speaker" style="color:${portrait.color};">${escapeHtml(currentLine.speaker)}</div>
+              <div class="campaign-dialogue-text">“${escapeHtml(currentLine.text)}”</div>
+            </div>
+          </div>
+
+          <div class="campaign-dialogue-goal">
+            🎯 <strong>Mục tiêu:</strong> ${escapeHtml(cfg.winConditionSummary)}
+            <span class="campaign-goal-meta">(${formatMoney(cfg.targetNetWorth)} • Tối đa ${cfg.maxRounds} vòng)</span>
+          </div>
+
+          <div class="modal-actions">
+            <button class="btn btn-outline" id="btn-intro-back" type="button">← Chọn lại chương</button>
+            <button class="btn" id="btn-intro-skip" type="button">Bỏ qua &amp; vào ván</button>
+            ${
+              isLast
+                ? '<button class="btn btn-success btn-lg" id="btn-intro-start" type="button">▶️ Bắt đầu ván đấu!</button>'
+                : '<button class="btn btn-primary btn-lg" id="btn-intro-next" type="button">Tiếp theo →</button>'
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    const launchMatch = () => {
+      const startPayload = this.pendingIntroPayload;
+      this.pendingIntroPayload = null;
+      this.pendingIntroChapterId = null;
+      this.pendingIntroLineIndex = 0;
+      this.lastNewlyUnlockedChapterId = null;
+      this.modalRenderSignature = '';
+      this.modalHost.innerHTML = '';
+      this.lastLogLength = 0;
+      if (startPayload) {
+        this.callbacks.onStartGame(startPayload);
+      }
+    };
+
+    this.modalHost.querySelector('#btn-intro-back')?.addEventListener('click', () => {
+      this.pendingIntroPayload = null;
+      this.pendingIntroChapterId = null;
+      this.pendingIntroLineIndex = 0;
+      this.showSetupModal(this.setupCanCancel);
+    });
+    this.modalHost.querySelector('#btn-intro-skip')?.addEventListener('click', launchMatch);
+    this.modalHost.querySelector('#btn-intro-start')?.addEventListener('click', launchMatch);
+    this.modalHost.querySelector('#btn-intro-next')?.addEventListener('click', () => {
+      this.pendingIntroLineIndex += 1;
+      this.renderIntroDialogueModal();
+    });
+  }
+
+  private buildCampaignStartPayload(chapterId: CampaignChapterId): StartGamePayload {
+    const cfg = CAMPAIGN_CHAPTERS[chapterId];
+    const chosenChar = getCharacterConfigById(this.setupCampaignCharId);
+    const humanName = this.setupCampaignPlayerName.trim() || chosenChar.defaultName;
+
+    const usedIds = new Set<CharacterId>([chosenChar.id as CharacterId]);
+    const pickAvailableCharId = (preferred: CharacterId): CharacterId => {
+      if (!usedIds.has(preferred)) {
+        usedIds.add(preferred);
+        return preferred;
+      }
+      const fallback = DEFAULT_CHARACTERS.find((c) => !usedIds.has(c.id as CharacterId));
+      const picked = (fallback?.id ?? preferred) as CharacterId;
+      usedIds.add(picked);
+      return picked;
+    };
+
+    const names: string[] = [humanName];
+    const slots: SavedSeatConfig[] = [
+      {
+        characterId: chosenChar.id as CharacterId,
+        isAi: false,
+        personality: characterIdToAiPersonality(chosenChar.id as CharacterId),
+        difficulty: 'normal',
+      },
+    ];
+
+    for (const opp of cfg.opponents) {
+      const oppCharId = pickAvailableCharId(opp.skillId as CharacterId);
+      const oppChar = getCharacterConfigById(oppCharId);
+      names.push(oppChar.defaultName);
+      slots.push({
+        characterId: oppCharId,
+        isAi: true,
+        personality: opp.personality,
+        difficulty: opp.difficulty,
+      });
+    }
+
+    return {
+      names,
+      seed: this.setupSeed,
+      slots,
+      skillsEnabled: cfg.rules.skillsEnabled,
+      eventsEnabled: cfg.rules.eventsEnabled,
+      tacticsEnabled: cfg.rules.tacticsEnabled,
+      campaignChapterId: cfg.id,
+    };
+  }
+
   showSetupModal(canCancelToMatch = false): void {
     this.setupOpen = true;
     this.setupCanCancel = canCancelToMatch;
+    this.pendingIntroPayload = null;
+    this.pendingIntroChapterId = null;
+    this.pendingIntroLineIndex = 0;
     this.saveModalOpen = false;
     this.saveModalFromSetup = false;
     this.assetModalOpen = false;
@@ -304,6 +489,11 @@ export class HudOverlay {
     this.bankruptcyConfirmOpen = false;
     this.modalRenderSignature = 'setup';
     this.setupSeed = Math.floor(100000 + Math.random() * 899999);
+    const progress = this.callbacks.onGetCampaignProgress();
+    if (!progress.unlockedChapterIds.includes(this.setupSelectedChapterId)) {
+      this.setupSelectedChapterId =
+        progress.unlockedChapterIds[progress.unlockedChapterIds.length - 1] ?? 'c1_suburbs';
+    }
     this.renderSetupModalContents();
   }
 
@@ -319,6 +509,14 @@ export class HudOverlay {
         difficulty: (diffSel?.value as AiDifficulty) ?? seat.difficulty,
       };
     });
+    const campCharSel = this.modalHost.querySelector<HTMLSelectElement>('#campaign-player-char');
+    const campNameInput = this.modalHost.querySelector<HTMLInputElement>('#campaign-player-name');
+    if (campCharSel) {
+      this.setupCampaignCharId = campCharSel.value as CharacterId;
+    }
+    if (campNameInput) {
+      this.setupCampaignPlayerName = campNameInput.value;
+    }
     const skillsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-skills-toggle');
     const eventsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-events-toggle');
     const tacticsToggle = this.modalHost.querySelector<HTMLInputElement>('#setup-tactics-toggle');
@@ -339,6 +537,10 @@ export class HudOverlay {
   private renderSetupModalContents(): void {
     const slots = this.callbacks.onListSaveSlots();
     const autoSlot = slots.find((s) => s.slotId === 'auto');
+    const progress = this.callbacks.onGetCampaignProgress();
+    const unlockedSet = new Set(progress.unlockedChapterIds);
+    const completedSet = new Set(progress.completedChapterIds);
+
     let resumeBannerHtml = '';
     if (autoSlot?.status === 'ready' && autoSlot.save) {
       const sum = autoSlot.save.summary;
@@ -347,12 +549,15 @@ export class HudOverlay {
         sum.humanName === ch.defaultName
           ? `<strong>${escapeHtml(sum.humanName)}</strong>`
           : `<strong>${escapeHtml(sum.humanName)}</strong> (${escapeHtml(ch.defaultName)})`;
+      const modeBadge = sum.campaignChapterId
+        ? `<span class="save-badge badge-campaign">CHIẾN DỊCH • C${CAMPAIGN_CHAPTERS[sum.campaignChapterId].chapterNumber}</span> `
+        : '';
       resumeBannerHtml = `
         <div class="setup-resume-bar">
           <div class="setup-resume-info">
             <img src="${this.catalogPortraits[ch.id] ?? ''}" alt="${escapeHtml(ch.defaultName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
             <div>
-              <div class="setup-resume-title">Đang có ván tự động lưu • Vòng ${sum.round}, Lượt ${sum.turn}</div>
+              <div class="setup-resume-title">${modeBadge}Đang có ván tự động lưu • Vòng ${sum.round}, Lượt ${sum.turn}</div>
               <div class="setup-resume-sub">${nameLabel} • Tiền mặt: ${formatMoney(sum.humanCash)} • Tài sản: ${formatMoney(sum.humanNetWorth)}</div>
             </div>
           </div>
@@ -361,51 +566,185 @@ export class HudOverlay {
       `;
     }
 
-    const cardsHtml = this.setupSeats
-      .map((seat, idx) => {
-        const ch = getCharacterConfigById(seat.characterId);
-        const sk = CHARACTER_SKILLS[seat.characterId];
-        const charOptionsHtml = DEFAULT_CHARACTERS.map(
-          (opt) =>
-            `<option value="${opt.id}" ${opt.id === seat.characterId ? 'selected' : ''}>${escapeHtml(opt.defaultName)} — ${escapeHtml(opt.roleTitle)}</option>`,
-        ).join('');
+    const modeTabsHtml = `
+      <div class="setup-mode-tabs" role="tablist">
+        <button class="setup-mode-tab ${this.setupMode === 'free' ? 'active' : ''}" id="tab-mode-free" type="button" role="tab">
+          🎲 Chơi tự do
+        </button>
+        <button class="setup-mode-tab ${this.setupMode === 'campaign' ? 'active' : ''}" id="tab-mode-campaign" type="button" role="tab">
+          🏆 Chiến dịch (${progress.completedChapterIds.length}/${CAMPAIGN_CHAPTER_IDS.length} hoàn thành)
+        </button>
+      </div>
+    `;
 
+    let bodyHtml = '';
+    let startButtonText = 'BẮT ĐẦU CHƠI';
+
+    if (this.setupMode === 'campaign') {
+      if (!unlockedSet.has(this.setupSelectedChapterId)) {
+        this.setupSelectedChapterId = progress.unlockedChapterIds[0] ?? 'c1_suburbs';
+      }
+      const selectedCfg = CAMPAIGN_CHAPTERS[this.setupSelectedChapterId];
+      const estMinutes = Math.max(
+        1,
+        Math.round(selectedCfg.maxRounds * CAMPAIGN_ESTIMATION.minutesPerRoundAt1x),
+      );
+      startButtonText = `▶️ BẮT ĐẦU CHƯƠNG ${selectedCfg.chapterNumber}`;
+
+      const chapterCardsHtml = CAMPAIGN_CHAPTER_IDS.map((cid) => {
+        const cfg = CAMPAIGN_CHAPTERS[cid];
+        const unlocked = unlockedSet.has(cid);
+        const completed = completedSet.has(cid);
+        const active = cid === this.setupSelectedChapterId;
+        const statusBadge = completed
+          ? '<span class="camp-status status-done">✅ Đã thắng</span>'
+          : unlocked
+            ? '<span class="camp-status status-open">🔓 Đã mở</span>'
+            : '<span class="camp-status status-lock">🔒 Khóa</span>';
         return `
-          <div class="setup-player" style="border-color:${seat.isAi ? '#cbd5e1' : ch.color};">
-            <img src="${this.catalogPortraits[ch.id] ?? ''}" alt="${escapeHtml(ch.defaultName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
-            <div class="setup-input-group">
-              <div class="setup-seat-head">
-                <label for="player-char-${idx}">Ghế ${idx + 1}${idx === 0 ? ' (Đi đầu)' : ''}</label>
-                <span class="setup-owner-tag" style="background:${ch.color};">${escapeHtml(ch.ownerMark)}</span>
-              </div>
-              <select class="setup-char-select" id="player-char-${idx}" aria-label="Nhân vật ghế ${idx + 1}">
-                ${charOptionsHtml}
-              </select>
-              <div class="setup-ai-controls">
-                <input
-                  class="text-input setup-name-compact"
-                  id="player-name-${idx}"
-                  type="text"
-                  maxlength="22"
-                  placeholder="Tên hiển thị"
-                  value="${escapeHtml(seat.name)}"
-                />
-                <select class="setup-ai-select" id="player-type-${idx}">
-                  <option value="human" ${!seat.isAi ? 'selected' : ''}>Người chơi</option>
-                  <option value="ai" ${seat.isAi ? 'selected' : ''}>AI</option>
-                </select>
-                <select class="setup-ai-select" id="player-diff-${idx}" ${!seat.isAi ? 'disabled' : ''}>
-                  <option value="easy" ${seat.difficulty === 'easy' ? 'selected' : ''}>Dễ</option>
-                  <option value="normal" ${seat.difficulty === 'normal' ? 'selected' : ''}>Thường</option>
-                  <option value="hard" ${seat.difficulty === 'hard' ? 'selected' : ''}>Khó</option>
-                </select>
-              </div>
-              ${sk ? `<div class="setup-skill-hint"><strong>${escapeHtml(sk.passiveName)}:</strong> ${escapeHtml(sk.passiveDescription)}<br/><strong>${escapeHtml(sk.activeName)}:</strong> ${escapeHtml(sk.activeDescription)}</div>` : ''}
+          <button
+            class="camp-chapter-card ${active ? 'selected' : ''} ${!unlocked ? 'locked' : ''}"
+            data-chapter-id="${cid}"
+            type="button"
+            ${!unlocked ? 'disabled' : ''}
+          >
+            <div class="camp-card-top">
+              <span class="camp-num">Chương ${cfg.chapterNumber}</span>
+              ${statusBadge}
+            </div>
+            <div class="camp-card-name">${escapeHtml(cfg.name)}</div>
+            <div class="camp-card-meta">${formatMoney(cfg.targetNetWorth)} • ${cfg.maxRounds} vòng</div>
+          </button>
+        `;
+      }).join('');
+
+      const diffLabel = (d: AiDifficulty) =>
+        d === 'hard' ? 'Khó' : d === 'normal' ? 'Thường' : 'Dễ';
+      const opponentsHtml = selectedCfg.opponents
+        .map((opp) => {
+          const oppCh = getCharacterConfigById(opp.skillId);
+          return `<span class="camp-opp-pill" style="border-color:${oppCh.color};"><strong>${escapeHtml(oppCh.defaultName)}</strong> (${diffLabel(opp.difficulty)})</span>`;
+        })
+        .join('');
+
+      const campPlayerChar = getCharacterConfigById(this.setupCampaignCharId);
+      const campCharOptionsHtml = DEFAULT_CHARACTERS.map(
+        (opt) =>
+          `<option value="${opt.id}" ${opt.id === this.setupCampaignCharId ? 'selected' : ''}>${escapeHtml(opt.defaultName)} — ${escapeHtml(opt.roleTitle)}</option>`,
+      ).join('');
+
+      bodyHtml = `
+        <div class="camp-chapter-grid">${chapterCardsHtml}</div>
+
+        <div class="camp-detail-panel">
+          <div class="camp-detail-head">
+            <div>
+              <h3 class="camp-detail-title">${escapeHtml(selectedCfg.title)}</h3>
+              <p class="camp-detail-story">${escapeHtml(selectedCfg.storySummary)}</p>
+            </div>
+            <div class="camp-detail-stats">
+              <span class="camp-stat-pill">💰 Mục tiêu: ${formatMoney(selectedCfg.targetNetWorth)}</span>
+              <span class="camp-stat-pill">⏳ Giới hạn: ${selectedCfg.maxRounds} vòng (~${estMinutes} phút 1×)</span>
             </div>
           </div>
-        `;
-      })
-      .join('');
+
+          <div class="camp-info-grid">
+            <div class="camp-info-box">
+              <div class="camp-info-label">📜 Luật riêng: ${escapeHtml(selectedCfg.specialRuleName)}</div>
+              <div class="camp-info-desc">${escapeHtml(selectedCfg.specialRuleDescription)}</div>
+            </div>
+            <div class="camp-info-box">
+              <div class="camp-info-label">🎯 Điều kiện thắng</div>
+              <div class="camp-info-desc">${escapeHtml(selectedCfg.winConditionSummary)}</div>
+            </div>
+          </div>
+
+          <div class="camp-opponents-row">
+            <span class="camp-opp-label">Đối thủ (${selectedCfg.opponents.length} AI):</span>
+            ${opponentsHtml}
+          </div>
+
+          <div class="camp-player-row">
+            <img src="${this.catalogPortraits[campPlayerChar.id] ?? ''}" alt="${escapeHtml(campPlayerChar.defaultName)}" style="border-color:${campPlayerChar.color};background:${campPlayerChar.accentColor};" />
+            <div class="camp-player-fields">
+              <label for="campaign-player-char">Nhân vật của bạn:</label>
+              <select class="setup-char-select" id="campaign-player-char">${campCharOptionsHtml}</select>
+            </div>
+            <div class="camp-player-fields">
+              <label for="campaign-player-name">Tên hiển thị:</label>
+              <input class="text-input" id="campaign-player-name" type="text" maxlength="22" value="${escapeHtml(this.setupCampaignPlayerName)}" />
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      const cardsHtml = this.setupSeats
+        .map((seat, idx) => {
+          const ch = getCharacterConfigById(seat.characterId);
+          const sk = CHARACTER_SKILLS[seat.characterId];
+          const charOptionsHtml = DEFAULT_CHARACTERS.map(
+            (opt) =>
+              `<option value="${opt.id}" ${opt.id === seat.characterId ? 'selected' : ''}>${escapeHtml(opt.defaultName)} — ${escapeHtml(opt.roleTitle)}</option>`,
+          ).join('');
+
+          return `
+            <div class="setup-player" style="border-color:${seat.isAi ? '#cbd5e1' : ch.color};">
+              <img src="${this.catalogPortraits[ch.id] ?? ''}" alt="${escapeHtml(ch.defaultName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
+              <div class="setup-input-group">
+                <div class="setup-seat-head">
+                  <label for="player-char-${idx}">Ghế ${idx + 1}${idx === 0 ? ' (Đi đầu)' : ''}</label>
+                  <span class="setup-owner-tag" style="background:${ch.color};">${escapeHtml(ch.ownerMark)}</span>
+                </div>
+                <select class="setup-char-select" id="player-char-${idx}" aria-label="Nhân vật ghế ${idx + 1}">
+                  ${charOptionsHtml}
+                </select>
+                <div class="setup-ai-controls">
+                  <input
+                    class="text-input setup-name-compact"
+                    id="player-name-${idx}"
+                    type="text"
+                    maxlength="22"
+                    placeholder="Tên hiển thị"
+                    value="${escapeHtml(seat.name)}"
+                  />
+                  <select class="setup-ai-select" id="player-type-${idx}">
+                    <option value="human" ${!seat.isAi ? 'selected' : ''}>Người chơi</option>
+                    <option value="ai" ${seat.isAi ? 'selected' : ''}>AI</option>
+                  </select>
+                  <select class="setup-ai-select" id="player-diff-${idx}" ${!seat.isAi ? 'disabled' : ''}>
+                    <option value="easy" ${seat.difficulty === 'easy' ? 'selected' : ''}>Dễ</option>
+                    <option value="normal" ${seat.difficulty === 'normal' ? 'selected' : ''}>Thường</option>
+                    <option value="hard" ${seat.difficulty === 'hard' ? 'selected' : ''}>Khó</option>
+                  </select>
+                </div>
+                ${sk ? `<div class="setup-skill-hint"><strong>${escapeHtml(sk.passiveName)}:</strong> ${escapeHtml(sk.passiveDescription)}<br/><strong>${escapeHtml(sk.activeName)}:</strong> ${escapeHtml(sk.activeDescription)}</div>` : ''}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      bodyHtml = `
+        <div class="setup-grid">
+          ${cardsHtml}
+        </div>
+
+        <div class="setup-row setup-toggles-row">
+          <label class="setup-toggle-label" for="setup-skills-toggle">
+            <input id="setup-skills-toggle" type="checkbox" ${this.setupSkillsEnabled ? 'checked' : ''} />
+            <span>⚡ Kỹ năng nhân vật</span>
+          </label>
+          <label class="setup-toggle-label" for="setup-events-toggle">
+            <input id="setup-events-toggle" type="checkbox" ${this.setupEventsEnabled ? 'checked' : ''} />
+            <span>🌆 Sự kiện thành phố</span>
+          </label>
+          <label class="setup-toggle-label" for="setup-tactics-toggle">
+            <input id="setup-tactics-toggle" type="checkbox" ${this.setupTacticsEnabled ? 'checked' : ''} />
+            <span>🃏 Thẻ mưu kế</span>
+          </label>
+        </div>
+      `;
+    }
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
@@ -413,31 +752,14 @@ export class HudOverlay {
           <div class="setup-modal-head">
             <div>
               <h1 class="modal-title" style="text-align:left;margin:0;">🏙️ Trùm Phố Sài Gòn</h1>
-              <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Chọn nhân vật tự do cho từng ghế • 1 người chơi đấu 3 AI (hoặc tùy chỉnh)</p>
+              <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">${this.setupMode === 'campaign' ? 'Chinh phục 4 chương chiến dịch với luật riêng & hội thoại' : 'Chọn nhân vật tự do cho từng ghế • 1 người chơi đấu 3 AI (hoặc tùy chỉnh)'}</p>
             </div>
             <button class="btn btn-outline btn-sm" id="btn-setup-open-saves" type="button">💾 Lưu / Tải &amp; Nhập file</button>
           </div>
 
+          ${modeTabsHtml}
           ${resumeBannerHtml}
-
-          <div class="setup-grid">
-            ${cardsHtml}
-          </div>
-
-          <div class="setup-row setup-toggles-row">
-            <label class="setup-toggle-label" for="setup-skills-toggle">
-              <input id="setup-skills-toggle" type="checkbox" ${this.setupSkillsEnabled ? 'checked' : ''} />
-              <span>⚡ Kỹ năng nhân vật</span>
-            </label>
-            <label class="setup-toggle-label" for="setup-events-toggle">
-              <input id="setup-events-toggle" type="checkbox" ${this.setupEventsEnabled ? 'checked' : ''} />
-              <span>🌆 Sự kiện thành phố</span>
-            </label>
-            <label class="setup-toggle-label" for="setup-tactics-toggle">
-              <input id="setup-tactics-toggle" type="checkbox" ${this.setupTacticsEnabled ? 'checked' : ''} />
-              <span>🃏 Thẻ mưu kế</span>
-            </label>
-          </div>
+          ${bodyHtml}
 
           <details class="setup-advanced" id="setup-advanced-details" ${this.setupAdvancedOpen ? 'open' : ''}>
             <summary>⚙️ Tùy chọn nâng cao (Mã ngẫu nhiên Seed)</summary>
@@ -452,11 +774,45 @@ export class HudOverlay {
 
           <div class="modal-actions">
             ${this.setupCanCancel ? '<button class="btn btn-outline" id="btn-cancel-setup" type="button">← Quay lại ván đang chơi</button>' : ''}
-            <button class="btn btn-success btn-lg" id="btn-start-game" type="button">BẮT ĐẦU CHƠI</button>
+            <button class="btn btn-success btn-lg" id="btn-start-game" type="button">${startButtonText}</button>
           </div>
         </div>
       </div>
     `;
+
+    this.modalHost.querySelector('#tab-mode-free')?.addEventListener('click', () => {
+      if (this.setupMode === 'free') return;
+      this.captureSetupFormDraft();
+      this.setupMode = 'free';
+      this.renderSetupModalContents();
+    });
+    this.modalHost.querySelector('#tab-mode-campaign')?.addEventListener('click', () => {
+      if (this.setupMode === 'campaign') return;
+      this.captureSetupFormDraft();
+      this.setupMode = 'campaign';
+      this.renderSetupModalContents();
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-chapter-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.dataset.chapterId as CampaignChapterId;
+        if (!unlockedSet.has(cid)) return;
+        this.captureSetupFormDraft();
+        this.setupSelectedChapterId = cid;
+        this.renderSetupModalContents();
+      });
+    });
+
+    const campCharSel = this.modalHost.querySelector<HTMLSelectElement>('#campaign-player-char');
+    campCharSel?.addEventListener('change', () => {
+      const oldDefault = getCharacterConfigById(this.setupCampaignCharId).defaultName;
+      this.captureSetupFormDraft();
+      const nextDefault = getCharacterConfigById(this.setupCampaignCharId).defaultName;
+      if (!this.setupCampaignPlayerName.trim() || this.setupCampaignPlayerName.trim() === oldDefault) {
+        this.setupCampaignPlayerName = nextDefault;
+      }
+      this.renderSetupModalContents();
+    });
 
     this.setupSeats.forEach((_, idx) => {
       const charSel = this.modalHost.querySelector<HTMLSelectElement>(`#player-char-${idx}`);
@@ -500,6 +856,18 @@ export class HudOverlay {
 
     this.modalHost.querySelector('#btn-start-game')?.addEventListener('click', () => {
       this.captureSetupFormDraft();
+      if (this.setupMode === 'campaign') {
+        const cid = this.setupSelectedChapterId;
+        const payload = this.buildCampaignStartPayload(cid);
+        this.setupOpen = false;
+        this.pendingIntroPayload = payload;
+        this.pendingIntroChapterId = cid;
+        this.pendingIntroLineIndex = 0;
+        this.modalRenderSignature = `campaign_intro:${cid}`;
+        this.renderIntroDialogueModal();
+        return;
+      }
+
       const names = this.setupSeats.map((seat) => {
         const trimmed = seat.name.trim();
         return trimmed || getCharacterConfigById(seat.characterId).defaultName;
@@ -578,15 +946,76 @@ export class HudOverlay {
       this.tradeFeedback = null;
     }
 
+    this.renderCampaignObjectiveBanner(state);
     this.renderEventBanner(state);
     this.renderSideColumns(state, decisionPlayerId, configs, speechMap);
     this.renderLog(state);
     this.renderActionBar(state, decisionPlayerId, options.busy || isAiTurn, options.errorMessage, isAiTurn);
     this.renderCardToast(options.activeCardToastId);
     this.renderTileDrawer(state, decisionPlayerId, options.selectedTileIndex, options.busy || isAiTurn);
-    if (!this.setupOpen) {
+    if (!this.setupOpen && !this.pendingIntroPayload) {
       this.renderPhaseModals(state, decisionPlayerId, options.busy, isAiTurn);
     }
+  }
+
+  private renderCampaignObjectiveBanner(state: GameState): void {
+    const campaign = state.campaign;
+    if (!campaign) {
+      this.campaignHost.innerHTML = '';
+      return;
+    }
+
+    const cfg = CAMPAIGN_CHAPTERS[campaign.chapterId];
+    const humanId = campaign.humanPlayerId;
+    const netWorth = getDisplayNetWorth(state, humanId);
+    const pct = Math.max(0, Math.min(100, Math.round((netWorth / campaign.targetNetWorth) * 100)));
+    const roundsLeft = Math.max(0, campaign.maxRounds - state.round + 1);
+    const netWorthMet = netWorth >= campaign.targetNetWorth;
+
+    let subGoalText = '';
+    let subGoalMet = false;
+    const req = cfg.winRequirement;
+    if (req.minFullGroups !== undefined) {
+      const owned = countOwnedFullGroups(state, humanId);
+      subGoalMet = owned >= req.minFullGroups;
+      subGoalText = `Nhóm màu đủ: ${owned}/${req.minFullGroups}`;
+    } else if (req.requiredGroupOrStations) {
+      const hasGroup = ownsFullGroup(state, humanId, req.requiredGroupOrStations.group);
+      const stCount = countOwnedStations(state, humanId);
+      subGoalMet = hasGroup || stCount >= req.requiredGroupOrStations.minStations;
+      subGoalText = hasGroup
+        ? `Đã đủ nhóm ${req.requiredGroupOrStations.group}`
+        : `Nhóm ${req.requiredGroupOrStations.group} hoặc Bến/Ga: ${stCount}/${req.requiredGroupOrStations.minStations}`;
+    } else if (req.minHotels !== undefined) {
+      const hotels = countPlayerBuildings(state, humanId).hotels;
+      subGoalMet = hotels >= req.minHotels;
+      subGoalText = `Cao ốc: ${hotels}/${req.minHotels}`;
+    } else if (req.requireRank1AtTimeout) {
+      const ranked = [...state.players]
+        .filter((p) => !p.bankrupt)
+        .sort((a, b) => getDisplayNetWorth(state, b.id) - getDisplayNetWorth(state, a.id));
+      const rank = ranked.findIndex((p) => p.id === humanId) + 1;
+      subGoalMet = rank === 1;
+      subGoalText = `Hạng #${rank > 0 ? rank : state.players.length} (cần Hạng 1 khi hết vòng)`;
+    }
+
+    this.campaignHost.innerHTML = `
+      <div class="campaign-objective-bar ${state.eventsEnabled ? 'has-event-banner' : ''} hud-interactive" title="${escapeHtml(cfg.winConditionSummary)}">
+        <div class="camp-obj-left">
+          <span class="camp-obj-badge">C${cfg.chapterNumber} • ${escapeHtml(cfg.name)}</span>
+          <span class="camp-obj-rounds ${roundsLeft <= 5 ? 'is-urgent' : ''}">Còn <strong>${roundsLeft}</strong> vòng (${state.round}/${campaign.maxRounds})</span>
+        </div>
+        <div class="camp-obj-progress-wrap">
+          <div class="camp-obj-progress-text">
+            <span>Tài sản: <strong class="${netWorthMet ? 'text-income' : ''}">${formatMoney(netWorth)}</strong> / ${formatMoney(campaign.targetNetWorth)}</span>
+            <span class="camp-obj-subgoal ${subGoalMet ? 'is-met' : ''}">${subGoalMet ? '✅' : '🎯'} ${escapeHtml(subGoalText)}</span>
+          </div>
+          <div class="camp-obj-bar-track">
+            <div class="camp-obj-bar-fill ${netWorthMet ? 'is-met' : ''}" style="width:${pct}%;"></div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   private renderEventBanner(state: GameState): void {
@@ -661,7 +1090,7 @@ export class HudOverlay {
     const leftHeader = `
       <div class="side-header hud-interactive">
         <div class="game-meta-row">
-          <span class="meta-pill">Vòng ${state.round}</span>
+          <span class="meta-pill">${state.campaign ? `Vòng ${state.round}/${state.campaign.maxRounds}` : `Vòng ${state.round}`}</span>
           <span class="meta-pill" style="background:#f1f5f9;color:#334155;border-color:#cbd5e1;">Lượt ${state.turn}</span>
         </div>
         <div class="side-header-actions">
@@ -739,7 +1168,7 @@ export class HudOverlay {
     const ch = this.characters[playerId] ?? this.characters[0];
     const isActive = player.id === decisionPlayerId && state.phase !== 'game_over';
     const tile = getTile(player.position);
-    const netWorth = calculateNetWorth(state, player.id);
+    const netWorth = getDisplayNetWorth(state, player.id);
     const expression: AiExpression = speech?.expression ?? 'neutral';
     const avatarSrc =
       this.expressionAvatarUris[playerId]?.[expression] ?? this.avatarUris[playerId];
@@ -1515,6 +1944,7 @@ export class HudOverlay {
                 <div class="save-slot-info">
                   <div class="save-slot-title-row">
                     <strong>${escapeHtml(entry.title)}</strong>
+                    ${sum.campaignChapterId ? `<span class="save-badge badge-campaign">C${CAMPAIGN_CHAPTERS[sum.campaignChapterId].chapterNumber}</span>` : ''}
                     ${entry.isAuto ? '<span class="save-badge badge-auto">TỰ ĐỘNG</span>' : `<span class="save-badge">v${entry.save.version}</span>`}
                     <span class="save-slot-time">${escapeHtml(this.formatSaveTimestamp(entry.save.savedAt))}</span>
                   </div>
@@ -1695,7 +2125,8 @@ export class HudOverlay {
     }
 
     if (state.phase === 'game_over') {
-      const sig = `game_over:${state.winnerId}:${state.turn}`;
+      const outcomeKey = state.campaign ? `${state.campaign.chapterId}:${state.campaign.outcome}:${this.lastNewlyUnlockedChapterId ?? ''}` : 'free';
+      const sig = `game_over:${state.winnerId}:${state.turn}:${outcomeKey}`;
       if (sig === this.modalRenderSignature) return;
       this.modalRenderSignature = sig;
       this.renderGameOverModal(state);
@@ -2966,11 +3397,109 @@ export class HudOverlay {
   }
 
   private renderGameOverModal(state: GameState): void {
+    const campaign = state.campaign;
+    const getWorth = (pid: number) => getDisplayNetWorth(state, pid);
+
     const ranked = [...state.players].sort((a, b) => {
       if (a.bankrupt !== b.bankrupt) return a.bankrupt ? 1 : -1;
-      return calculateNetWorth(state, b.id) - calculateNetWorth(state, a.id);
+      return getWorth(b.id) - getWorth(a.id);
     });
     const winner = state.players.find((p) => p.id === state.winnerId) ?? ranked[0];
+
+    if (campaign) {
+      const cfg = CAMPAIGN_CHAPTERS[campaign.chapterId];
+      const won = campaign.outcome === 'win';
+      const dialogueLines = won ? cfg.winDialogue : cfg.loseDialogue;
+      const nextChapterId = won ? getNextCampaignChapterId(cfg.id) : null;
+      const nextCfg = nextChapterId ? CAMPAIGN_CHAPTERS[nextChapterId] : null;
+      const newlyUnlocked = this.lastNewlyUnlockedChapterId
+        ? CAMPAIGN_CHAPTERS[this.lastNewlyUnlockedChapterId]
+        : null;
+
+      const dialogueHtml = dialogueLines
+        .map((line) => {
+          const portrait = this.getSpeakerPortraitByName(line.speaker);
+          return `
+            <div class="campaign-dialogue-box is-compact">
+              <img class="campaign-dialogue-avatar sm" src="${portrait.src}" alt="${escapeHtml(line.speaker)}" style="border-color:${portrait.color};background:${portrait.accent};" />
+              <div class="campaign-dialogue-body">
+                <div class="campaign-dialogue-speaker" style="color:${portrait.color};">${escapeHtml(line.speaker)}</div>
+                <div class="campaign-dialogue-text">“${escapeHtml(line.text)}”</div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      this.modalHost.innerHTML = `
+        <div class="modal-backdrop hud-interactive">
+          <div class="modal-card wide campaign-gameover-card">
+            <div class="camp-gameover-eyebrow ${won ? 'is-win' : 'is-lose'}">
+              ${won ? '🏆 HOÀN THÀNH CHIẾN DỊCH' : '💥 THẤT BẠI CHIẾN DỊCH'} • CHƯƠNG ${cfg.chapterNumber}
+            </div>
+            <h2 class="modal-title">${escapeHtml(cfg.title)}</h2>
+            <p class="modal-subtitle">${escapeHtml(campaign.endReason ?? '')}</p>
+
+            ${
+              newlyUnlocked
+                ? `<div class="camp-unlock-banner">🔓 Đã mở khóa <strong>${escapeHtml(newlyUnlocked.title)}</strong>!</div>`
+                : won && !nextCfg
+                  ? `<div class="camp-unlock-banner is-crown">👑 Bạn đã chinh phục toàn bộ 4 chương Trùm Phố Sài Gòn!</div>`
+                  : ''
+            }
+
+            <div class="camp-gameover-dialogues">${dialogueHtml}</div>
+
+            <div class="ranking-list">
+              ${ranked
+                .map(
+                  (p, idx) => `
+                    <div class="ranking-row ${p.id === campaign.humanPlayerId ? 'winner' : ''}">
+                      <span>#${idx + 1} • ${escapeHtml(p.name)} ${p.id === campaign.humanPlayerId ? '(Bạn)' : ''} ${p.bankrupt ? '(Phá sản)' : ''}</span>
+                      <span>${formatMoney(getWorth(p.id))}</span>
+                    </div>
+                  `,
+                )
+                .join('')}
+            </div>
+
+            <div class="modal-actions">
+              <button class="btn btn-outline" id="btn-gameover-menu" type="button">Về chọn chế độ / chương</button>
+              <button class="btn btn-warning" id="btn-gameover-retry" type="button">↻ Chơi lại chương này</button>
+              ${
+                nextCfg
+                  ? `<button class="btn btn-success btn-lg" id="btn-gameover-next" type="button">▶️ ${escapeHtml(nextCfg.name)} (Chương ${nextCfg.chapterNumber})</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        </div>
+      `;
+
+      const startChapterWithIntro = (cid: CampaignChapterId) => {
+        this.setupMode = 'campaign';
+        this.setupSelectedChapterId = cid;
+        this.setupSeed = Math.floor(100000 + Math.random() * 899999);
+        const payload = this.buildCampaignStartPayload(cid);
+        this.pendingIntroPayload = payload;
+        this.pendingIntroChapterId = cid;
+        this.pendingIntroLineIndex = 0;
+        this.modalRenderSignature = `campaign_intro:${cid}`;
+        this.renderIntroDialogueModal();
+      };
+
+      this.modalHost.querySelector('#btn-gameover-menu')?.addEventListener('click', () => {
+        this.setupMode = 'campaign';
+        this.callbacks.onNewGameRequest();
+      });
+      this.modalHost.querySelector('#btn-gameover-retry')?.addEventListener('click', () => {
+        startChapterWithIntro(cfg.id);
+      });
+      this.modalHost.querySelector('#btn-gameover-next')?.addEventListener('click', () => {
+        if (nextCfg) startChapterWithIntro(nextCfg.id);
+      });
+      return;
+    }
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
@@ -2984,7 +3513,7 @@ export class HudOverlay {
                 (p, idx) => `
                   <div class="ranking-row ${p.id === winner.id ? 'winner' : ''}">
                     <span>#${idx + 1} • ${escapeHtml(p.name)} ${p.bankrupt ? '(Phá sản)' : ''}</span>
-                    <span>${formatMoney(calculateNetWorth(state, p.id))}</span>
+                    <span>${formatMoney(getWorth(p.id))}</span>
                   </div>
                 `,
               )

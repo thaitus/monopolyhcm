@@ -1,7 +1,7 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Đang thực hiện **Giai đoạn 6**: đã hoàn tất **Đợt 6A** (chờ duyệt, chưa commit) và **Đợt 6B phần 1** (dữ liệu 4 chương chiến dịch, luật riêng, điều kiện thắng/thua, unit test & mô phỏng chỉnh mốc — chưa làm giao diện 6B phần 2). Chưa làm Đợt 6C.
+Đang thực hiện **Giai đoạn 6**: đã hoàn tất **Đợt 6A** và **Đợt 6B** (dữ liệu, luật, giao diện, lưu tiến trình Chiến dịch, đã sửa 4 mục sau chơi thử — **đã duyệt, commit & push**). Chưa làm Đợt 6C.
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
@@ -169,3 +169,29 @@
     - **C2 Thương Trường Chợ Lớn** (`4000 tr`, `85 vòng`, 2 Thường + 1 Dễ, chỉ Kỹ năng, +đủ N4 hoặc ≥3 Bến/Ga/SB): `192/500` (**38,4%**), PS `283`, HG `25`, TB `37,43` vòng (thắng `32,53`), ~`24,3` phút (1×).
     - **C3 Dậy Sóng Bờ Sông** (`5000 tr`, `85 vòng`, 1 Khó + 2 Thường, Kỹ năng + Sự kiện 4 vòng, +≥1 Cao ốc): `153/500` (**30,6%**), PS `332`, HG `15`, TB `39,70` vòng (thắng `38,40`), ~`25,8` phút (1×).
     - **C4 Đại Chiến Trung Tâm** (`5500 tr`, `60 vòng`, 3 AI Khó, đủ 3 + sẵn 1 thẻ mưu kế, loại hết hoặc Hạng 1 + ≥mốc ở hết vòng): `95/500` (**19,0%**), PS `342`, HG `63`, TB `39,43` vòng (thắng `47,37`), ~`25,6` phút (1×).
+
+- **Đã hoàn tất Đợt 6B phần 2 — Giao diện & lưu tiến trình Chiến dịch (chờ duyệt, chưa commit):**
+  - Cập nhật `src/core/save.ts`: kiểm tra hợp lệ `state.campaign` khi đọc/tải file lưu (từ chối `chapterId` / `outcome` / số liệu hỏng), bổ sung `campaignChapterId` vào `SaveSlotSummary` và dùng `calculateCampaignNetWorth` cho tóm tắt ô lưu khi đang ở ván Chiến dịch.
+  - Cập nhật `src/ui/storage.ts`: lưu tiến trình chương đã mở/đã thắng vào `localStorage` (`tpsg_campaign_progress`, `version: 1`, mặc định mở sẵn Chương 1, tự mở chương tiếp theo khi thắng, tự hồi phục về mặc định nếu dữ liệu hỏng).
+  - Cập nhật `src/ui/hud.ts`, `src/ui/styles.css`, `src/game/controller.ts`:
+    - Màn hình Setup thêm tab chuyển **Chơi tự do / Chiến dịch**, lưới chọn 4 chương (hiển thị khóa / đã mở / đã thắng), khung chi tiết cốt truyện, luật riêng, điều kiện thắng, đối thủ, ước tính phút 1×, chọn nhân vật chính & tên hiển thị.
+    - Hộp thoại **hội thoại trước ván** (`introDialogue`) có chân dung nhân vật, xem từng câu / bỏ qua để vào ván.
+    - **Thanh mục tiêu chiến dịch** phía trên vùng sự kiện hiển thị chương, số vòng còn lại (báo đỏ khi `≤ 5` vòng), thanh tiến độ tài sản (`netWorth / targetNetWorth`) và điều kiện phụ từng chương (`minFullGroups`, `requiredGroupOrStations`, `minHotels`, `Hạng 1 khi hết vòng`).
+    - Hộp thoại kết thúc ván Chiến dịch hiển thị kết quả thắng/thua, lý do, **hội thoại sau ván** (`winDialogue` / `loseDialogue`), thông báo mở khóa chương tiếp theo, nút chơi chương tiếp / chơi lại / về chọn chương.
+    - Nhãn `CHIẾN DỊCH • CX` trên ô tự động lưu / hộp thoại Lưu & Tải; thanh header trái hiển thị `Vòng X/maxRounds` khi đang chơi Chiến dịch.
+  - Bổ sung 2 test vào `tests/saveLoad.test.ts` (lưu & tải lại giữa ván chiến dịch 3 người C1 khớp nguyên trạng + từ chối `campaign` hỏng; lưu & mở khóa tuần tự chương + hồi phục dữ liệu hỏng).
+  - Kiểm tra: `npm run test:run` đạt **`20/20` file (`116/116` test, exit 0)**; `npm run build` đạt (`0` lỗi). Không chụp ảnh theo yêu cầu, chờ người dùng tự chơi thử và duyệt.
+- **Đã chơi thử thật Chương 1 trên Edge ở `1920×1080` (không gán state, tốc độ `4×` + bỏ qua hoạt ảnh) & sửa 1 lỗi nhỏ giao diện:**
+  - Cập nhật `AGENTS.md`: thêm quy tắc luôn bật tốc độ `4×` khi chơi thử qua giao diện.
+  - **Lỗi phát hiện & đã sửa:** `.campaign-objective-bar` đặt ở `top: 196px` đè lên biển `"TRÙM PHỐ SÀI GÒN"` giữa bàn cờ; sửa `src/ui/styles.css` & `src/ui/hud.ts` đưa xuống `top: 266px` (và thêm class `.has-event-banner` đẩy xuống `top: 342px` khi chương có bật Sự kiện thành phố để không đè nhau).
+  - **Kết quả kiểm tra thật:** Chương 2–4 khóa đúng lúc đầu; hội thoại trước ván (Tiếp theo, Quay lại, Bỏ qua) hoạt động đúng; F5 giữa ván (`Vòng 2/55, Lượt 4`, `1.816 tr`) rồi bấm `▶️ Tiếp tục chơi` khôi phục đúng nguyên trạng 3 người; chơi hết C1 (Vòng 46) đạt `3.643 tr` → màn kết quả thắng đúng (dù `Chú Tư` `6.119 tr` không cướp thắng), hiện hội thoại sau ván và mở khóa `Chương 2: Thương Trường Chợ Lớn` trong `tpsg_campaign_progress` lẫn UI (`c2_cholon.disabled === false`, `c3–c4` vẫn khóa); **`0` lỗi console, `0` lỗi runtime**.
+  - Lưu 4 ảnh vào `docs/shots/` (không commit): `campaign-select.png`, `campaign-dialogue.png`, `campaign-ingame.png`, `campaign-result.png`.
+  - Kiểm tra lại sau khi sửa: `npm run test:run` đạt **`20/20` file (`116/116` test, exit 0)**; `npm run build` đạt (`0` lỗi). Chờ duyệt, chưa commit.
+- **Đã sửa 4 mục sau khi chơi thử 6B phần 2 (đã duyệt, commit & push):**
+  1. **Thống nhất công thức Tổng tài sản (`getDisplayNetWorth`):** `6.119 tr` là số đúng theo thiết kế Chiến dịch (`calculateCampaignNetWorth`: nhà/cao ốc tính 100% giá gốc, trừ nợ hoãn), còn `4.994 tr` trên thẻ là do `renderPlayerCard` gọi `calculateNetWorth` cũ (tính 50% giá nhà). Đã thêm `getDisplayNetWorth` trong `src/core/campaign.ts` và dùng chung cho thẻ người chơi, thanh mục tiêu, bảng xếp hạng kết thúc ván (`src/ui/hud.ts`), bảng tài sản (`src/ui/dialogModels.ts`) và tóm tắt file lưu (`src/core/save.ts`). Chế độ tự do giữ nguyên `calculateNetWorth`.
+  2. **Header trái không vỡ dòng ở `Vòng 85/85`, `Lượt 999`:** thêm `white-space: nowrap; flex-shrink: 0;` và thu gọn padding/cỡ chữ trên `.side-header`, `.game-meta-row`, `.meta-pill`, `.side-header-actions .btn` (`src/ui/styles.css`).
+  3. **Bong bóng thoại không đè khung số nhà/cao ốc:** tăng `.side-players-slot` `gap: 32px` và thu gọn `.ai-speech-bubble` (`top: -23px; height: 20px; font-size: 11px`) trong `src/ui/styles.css`.
+  4. **Định dạng số tiền có dấu chấm trong câu kết thúc:** thêm `formatMillions` trong `src/core/campaign.ts` để `endReason` hiển thị `3.643 triệu`.
+  - Thêm `docs/shots/` vào `.gitignore`.
+  - Bổ sung test thống nhất `getDisplayNetWorth` + file lưu + bảng tài sản + dấu chấm `endReason` trong `tests/campaign.test.ts`.
+  - Kiểm tra: `npm run test:run` đạt **`20/20` file (`117/117` test, exit 0)**; `npm run build` đạt (`0` lỗi).

@@ -24,6 +24,7 @@
 - Ghi lỗi đã sửa vào PROGRESS.md.
 
 ## Kết thúc mỗi việc
+- Khi chơi thử qua giao diện, luôn bật tốc độ `4×` (và có thể bật bỏ qua hoạt ảnh nếu cần chạy nhanh hết ván).
 - Chạy test và build, cập nhật PROGRESS.md.
 - Báo ngắn: đã đổi file nào, cách kiểm tra.
 - Giai đoạn được duyệt thì git commit. Chưa được duyệt thì không sang giai đoạn sau.

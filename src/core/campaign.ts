@@ -9,6 +9,7 @@ import {
   type PropertyGroupId,
 } from '../data';
 import {
+  calculateNetWorth,
   countOwnedStations,
   countPlayerBuildings,
   getMortgageValue,
@@ -40,6 +41,24 @@ export function createCampaignState(
 export function getCampaignConfig(state: GameState): CampaignChapterConfig | null {
   if (!state.campaign) return null;
   return CAMPAIGN_CHAPTERS[state.campaign.chapterId] ?? null;
+}
+
+function formatMillions(amount: number): string {
+  return Math.round(amount)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+/**
+ * Tổng tài sản dùng thống nhất cho thẻ người chơi, thanh mục tiêu,
+ * bảng xếp hạng kết thúc ván và tóm tắt file lưu.
+ * - Trong Chiến dịch: dùng `calculateCampaignNetWorth` (nhà/cao ốc 100% giá gốc, trừ nợ hoãn).
+ * - Trong Chơi tự do: dùng `calculateNetWorth` (nhà/cao ốc 50% giá gốc theo luật bán nhà).
+ */
+export function getDisplayNetWorth(state: GameState, playerId: number): number {
+  return state.campaign
+    ? calculateCampaignNetWorth(state, playerId)
+    : calculateNetWorth(state, playerId);
 }
 
 /**
@@ -228,7 +247,7 @@ export function checkAndSetCampaignEnd(state: GameState): boolean {
       state,
       'win',
       human.id,
-      `${humanName} đạt ${netWorth} triệu và hoàn thành yêu cầu — vượt qua ${cfg.title}!`,
+      `${humanName} đạt ${formatMillions(netWorth)} triệu và hoàn thành yêu cầu — vượt qua ${cfg.title}!`,
     );
     return true;
   }
@@ -239,7 +258,7 @@ export function checkAndSetCampaignEnd(state: GameState): boolean {
         state,
         'win',
         human.id,
-        `${humanName} đứng Hạng 1 với ${netWorth} triệu ở mốc ${campaign.maxRounds} vòng — vượt qua ${cfg.title}!`,
+        `${humanName} đứng Hạng 1 với ${formatMillions(netWorth)} triệu ở mốc ${campaign.maxRounds} vòng — vượt qua ${cfg.title}!`,
       );
       return true;
     }
@@ -248,7 +267,7 @@ export function checkAndSetCampaignEnd(state: GameState): boolean {
       state,
       'lose_timeout',
       null,
-      `Hết ${campaign.maxRounds} vòng mà ${humanName} chưa hoàn thành mục tiêu (${netWorth}/${campaign.targetNetWorth} triệu) — thất bại ở ${cfg.title}!`,
+      `Hết ${campaign.maxRounds} vòng mà ${humanName} chưa hoàn thành mục tiêu (${formatMillions(netWorth)}/${formatMillions(campaign.targetNetWorth)} triệu) — thất bại ở ${cfg.title}!`,
     );
     return true;
   }

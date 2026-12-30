@@ -4,3 +4,4 @@ coverage/
 *.log
 .env
 src/assets/characters/*.png
+docs/shots/

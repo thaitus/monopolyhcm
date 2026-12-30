@@ -2,6 +2,7 @@ import {
   AI_DIFFICULTIES,
   AI_PERSONALITY_IDS,
   BOARD_TILES,
+  CAMPAIGN_CHAPTER_IDS,
   CITY_EVENT_IDS,
   DEFAULT_CHARACTERS,
   GAME_RULES,
@@ -11,6 +12,7 @@ import {
   TACTIC_RULES,
   type AiDifficulty,
   type AiPersonalityId,
+  type CampaignChapterId,
   type CharacterConfig,
   type CharacterSkillId,
   type CityEventId,
@@ -18,10 +20,11 @@ import {
   type PropertyGroupId,
   type TacticCardId,
 } from '../data';
-import { calculateNetWorth, isPurchasableTile } from './board';
+import { isPurchasableTile } from './board';
+import { getDisplayNetWorth } from './campaign';
 import { cloneState } from './helpers';
 import type { RngState } from './rng';
-import type { GameState, TurnPhase } from './types';
+import type { CampaignOutcome, GameState, TurnPhase } from './types';
 
 export const SAVE_FORMAT_VERSION = 1;
 export const SAVE_MAGIC = 'trum-pho-sai-gon-save' as const;
@@ -61,6 +64,7 @@ export interface SaveSlotSummary {
   aliveCount: number;
   totalPlayers: number;
   phase: TurnPhase;
+  campaignChapterId?: CampaignChapterId | null;
 }
 
 export interface GameSaveEnvelope {
@@ -107,6 +111,15 @@ const VALID_EVENT_IDS: ReadonlySet<CityEventId> = new Set<CityEventId>(CITY_EVEN
 const VALID_GROUP_IDS: ReadonlySet<PropertyGroupId> = new Set<PropertyGroupId>(
   Object.keys(PROPERTY_GROUPS) as PropertyGroupId[],
 );
+const VALID_CAMPAIGN_CHAPTER_IDS: ReadonlySet<CampaignChapterId> = new Set<CampaignChapterId>(
+  CAMPAIGN_CHAPTER_IDS,
+);
+const VALID_CAMPAIGN_OUTCOMES: ReadonlySet<CampaignOutcome> = new Set<CampaignOutcome>([
+  'ongoing',
+  'win',
+  'lose_bankrupt',
+  'lose_timeout',
+]);
 
 export function getCharacterConfigById(characterId: CharacterId | string): CharacterConfig {
   return DEFAULT_CHARACTERS.find((c) => c.id === characterId) ?? DEFAULT_CHARACTERS[0];
@@ -191,10 +204,11 @@ export function buildSaveSummary(
     humanName: humanPlayer?.name ?? 'Người chơi',
     humanCharacterId: humanSeat?.characterId ?? 'player_main',
     humanCash: humanPlayer?.cash ?? 0,
-    humanNetWorth: humanPlayer ? calculateNetWorth(state, humanPlayer.id) : 0,
+    humanNetWorth: humanPlayer ? getDisplayNetWorth(state, humanPlayer.id) : 0,
     aliveCount,
     totalPlayers: state.players.length,
     phase: state.phase,
+    campaignChapterId: state.campaign?.chapterId ?? null,
   };
 }
 
@@ -511,6 +525,25 @@ function validateGameState(raw: unknown): { ok: true; state: GameState } | { ok:
 
   if (raw.winnerId !== null && !isIntInRange(raw.winnerId, 0, n - 1)) {
     return { ok: false, error: 'Thông tin người thắng trong file lưu không hợp lệ.' };
+  }
+
+  if (raw.campaign !== undefined && raw.campaign !== null) {
+    const camp = raw.campaign;
+    if (
+      !isRecord(camp) ||
+      typeof camp.chapterId !== 'string' ||
+      !VALID_CAMPAIGN_CHAPTER_IDS.has(camp.chapterId as CampaignChapterId) ||
+      !isIntInRange(camp.humanPlayerId, 0, n - 1) ||
+      typeof camp.targetNetWorth !== 'number' ||
+      !Number.isFinite(camp.targetNetWorth) ||
+      camp.targetNetWorth <= 0 ||
+      !isIntInRange(camp.maxRounds, 1, 100000) ||
+      typeof camp.outcome !== 'string' ||
+      !VALID_CAMPAIGN_OUTCOMES.has(camp.outcome as CampaignOutcome) ||
+      (camp.endReason !== null && typeof camp.endReason !== 'string')
+    ) {
+      return { ok: false, error: 'Dữ liệu tiến trình Chiến dịch trong file lưu không hợp lệ.' };
+    }
   }
 
   // Kiểm tra tính nhất quán giữa phase và dữ liệu pending tương ứng
