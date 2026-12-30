@@ -20,6 +20,7 @@ import {
   type PropertyGroupId,
   type TacticCardId,
 } from '../data';
+import { cloneMatchTrackingState, type MatchTrackingState } from './achievements';
 import { isPurchasableTile } from './board';
 import { getDisplayNetWorth } from './campaign';
 import { cloneState } from './helpers';
@@ -80,6 +81,7 @@ export interface GameSaveEnvelope {
   skipAnimations: boolean;
   summary: SaveSlotSummary;
   state: GameState;
+  matchTracking?: MatchTrackingState;
 }
 
 export type SaveParseErrorCode = 'invalid_json' | 'invalid_schema' | 'unsupported_version';
@@ -222,6 +224,7 @@ export interface CreateGameSaveParams {
   skipAnimations?: boolean;
   label?: string;
   savedAt?: string;
+  matchTracking?: MatchTrackingState;
 }
 
 export function createGameSaveEnvelope(params: CreateGameSaveParams): GameSaveEnvelope {
@@ -262,6 +265,7 @@ export function createGameSaveEnvelope(params: CreateGameSaveParams): GameSaveEn
     skipAnimations: Boolean(params.skipAnimations),
     summary: buildSaveSummary(clonedState, clonedSeats),
     state: clonedState,
+    matchTracking: params.matchTracking ? cloneMatchTrackingState(params.matchTracking) : undefined,
   };
 }
 
@@ -661,6 +665,63 @@ export function validateGameSaveObject(raw: unknown): ParseSaveResult {
       : stateCheck.state.rng.seed;
   const label = typeof raw.label === 'string' ? raw.label : undefined;
 
+  const matchTracking =
+    isRecord(raw.matchTracking) && typeof raw.matchTracking.matchId === 'string'
+      ? {
+          matchId: raw.matchTracking.matchId,
+          humanPlayerId:
+            typeof raw.matchTracking.humanPlayerId === 'number' &&
+            Number.isInteger(raw.matchTracking.humanPlayerId)
+              ? raw.matchTracking.humanPlayerId
+              : 0,
+          eligible: Boolean(raw.matchTracking.eligible),
+          isImportedSave: Boolean(raw.matchTracking.isImportedSave),
+          auctionWins:
+            typeof raw.matchTracking.auctionWins === 'number' && raw.matchTracking.auctionWins >= 0
+              ? Math.floor(raw.matchTracking.auctionWins)
+              : 0,
+          jailedCount:
+            typeof raw.matchTracking.jailedCount === 'number' && raw.matchTracking.jailedCount >= 0
+              ? Math.floor(raw.matchTracking.jailedCount)
+              : 0,
+          minCash:
+            typeof raw.matchTracking.minCash === 'number' && Number.isFinite(raw.matchTracking.minCash)
+              ? raw.matchTracking.minCash
+              : 1500,
+          usedMortgageOrDefer: Boolean(raw.matchTracking.usedMortgageOrDefer),
+          maxHotelsOwned:
+            typeof raw.matchTracking.maxHotelsOwned === 'number' && raw.matchTracking.maxHotelsOwned >= 0
+              ? Math.floor(raw.matchTracking.maxHotelsOwned)
+              : 0,
+          maxStationsOwned:
+            typeof raw.matchTracking.maxStationsOwned === 'number' && raw.matchTracking.maxStationsOwned >= 0
+              ? Math.floor(raw.matchTracking.maxStationsOwned)
+              : 0,
+          builtFirstHouseOnFullGroup: Boolean(raw.matchTracking.builtFirstHouseOnFullGroup),
+          tradedWithAi: Boolean(raw.matchTracking.tradedWithAi),
+          boughtProperty: Boolean(raw.matchTracking.boughtProperty),
+          tripleDoublesJailed: Boolean(raw.matchTracking.tripleDoublesJailed),
+          skillsUsedCount:
+            typeof raw.matchTracking.skillsUsedCount === 'number' && raw.matchTracking.skillsUsedCount >= 0
+              ? Math.floor(raw.matchTracking.skillsUsedCount)
+              : 0,
+          tacticTypesUsed: Array.isArray(raw.matchTracking.tacticTypesUsed)
+            ? raw.matchTracking.tacticTypesUsed.filter(
+                (t): t is TacticCardId => typeof t === 'string' && VALID_TACTIC_IDS.has(t as TacticCardId),
+              )
+            : [],
+          finished: Boolean(raw.matchTracking.finished),
+          won: Boolean(raw.matchTracking.won),
+          bankrupt: Boolean(raw.matchTracking.bankrupt),
+          finalNetWorth:
+            typeof raw.matchTracking.finalNetWorth === 'number' &&
+            Number.isFinite(raw.matchTracking.finalNetWorth)
+              ? raw.matchTracking.finalNetWorth
+              : 0,
+          beatThreeHard: Boolean(raw.matchTracking.beatThreeHard),
+        }
+      : undefined;
+
   const envelope = createGameSaveEnvelope({
     state: stateCheck.state,
     seats,
@@ -671,6 +732,7 @@ export function validateGameSaveObject(raw: unknown): ParseSaveResult {
     skipAnimations,
     label,
     savedAt,
+    matchTracking,
   });
 
   return { ok: true, save: envelope };

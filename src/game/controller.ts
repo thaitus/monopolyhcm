@@ -1,16 +1,29 @@
 import Phaser from 'phaser';
-import { AI_DIFFICULTIES, DEFAULT_CHARACTERS, type CharacterConfig } from '../data';
+import {
+  AI_DIFFICULTIES,
+  DEFAULT_CHARACTERS,
+  type CharacterConfig,
+  type TokenBaseId,
+  type TutorialTipId,
+} from '../data';
 import {
   applyAction,
   cloneState,
   createGame,
   createGameSaveEnvelope,
+  createMatchId,
+  createMatchTrackingState,
   createRngState,
   getCharacterConfigById,
   getDecisionPlayerId,
+  getNextTutorialTipToShow,
+  isMatchEligibleForProgress,
+  syncCampaignUnlocksIntoProgress,
+  updateProgressFromAction,
   type GameAction,
   type GameSaveEnvelope,
   type GameState,
+  type MatchTrackingState,
   type RngState,
   type SavedSeatConfig,
   type SerializedAiTurnMemory,
@@ -27,12 +40,17 @@ import { STAGE_HEIGHT, STAGE_WIDTH, computeStageFit } from './layout';
 import { shouldAutoCloseCardOnTurnChange } from '../ui/dialogModels';
 import {
   deleteSaveSlot,
+  dismissTutorialTip,
   downloadSaveFile,
   importSaveFromFile,
   listAllSaveSlots,
   markCampaignChapterCompleted,
   readCampaignProgress,
+  readPlayerProgress,
   readSaveSlot,
+  setSelectedTokenBase,
+  setTutorialDisabled,
+  writePlayerProgress,
   writeSaveSlot,
   type SaveSlotId,
 } from '../ui/storage';
@@ -79,6 +97,8 @@ export class GameController {
   private aiSpeech: Record<number, AiSpeechState | undefined> = {};
   private aiTimer: number | null = null;
   private speechTimers: Record<number, number | undefined> = {};
+  private matchTracking: MatchTrackingState | null = null;
+  private matchNonce = 0;
 
   constructor(appRoot: HTMLElement) {
     appRoot.innerHTML = `
@@ -121,18 +141,17 @@ export class GameController {
       onExportSlotSave: (slotId) => this.handleExportSlotSave(slotId),
       onImportSaveFile: (file) => this.handleImportSaveFile(file),
       onGetCampaignProgress: () => readCampaignProgress(),
+      onGetPlayerProgress: () => readPlayerProgress(),
+      onSelectTokenBase: (baseId) => this.handleSelectTokenBase(baseId),
+      onDismissTutorialTip: (tipId) => this.handleDismissTutorialTip(tipId),
+      onSetTutorialDisabled: (disabled) => this.handleSetTutorialDisabled(disabled),
     });
 
     this.scene = new BoardScene({
       onTileClick: (tileIndex) => this.handleSelectTile(tileIndex),
       onDiceClick: () => this.tryRollDiceShortcut(),
       onReady: () => {
-        this.scene.setPlayerVisuals(
-          this.seatCharacters.map((character, idx) => ({
-            playerId: idx,
-            character,
-          })),
-        );
+        this.syncPlayerVisuals();
         this.scene.syncStateImmediate(this.state);
         this.syncCanRollState();
       },
@@ -202,6 +221,34 @@ export class GameController {
     });
   }
 
+  private syncPlayerVisuals(): void {
+    const progress = readPlayerProgress();
+    const selectedBase = progress.selectedTokenBase;
+    this.scene.setPlayerVisuals(
+      this.seatCharacters.map((character, idx) => ({
+        playerId: idx,
+        character,
+        tokenBaseId: this.playerConfigs[idx]?.isAi ? 'none' : selectedBase,
+      })),
+    );
+  }
+
+  private handleSelectTokenBase(baseId: TokenBaseId): void {
+    setSelectedTokenBase(baseId);
+    this.syncPlayerVisuals();
+    this.renderHud();
+  }
+
+  private handleDismissTutorialTip(tipId: TutorialTipId): void {
+    dismissTutorialTip(tipId);
+    this.renderHud();
+  }
+
+  private handleSetTutorialDisabled(disabled: boolean): void {
+    setTutorialDisabled(disabled);
+    this.renderHud();
+  }
+
   private buildCurrentSaveEnvelope(label?: string): GameSaveEnvelope {
     return createGameSaveEnvelope({
       state: this.state,
@@ -212,6 +259,7 @@ export class GameController {
       speedMultiplier: this.speedMultiplier,
       skipAnimations: this.skipAnimations,
       label,
+      matchTracking: this.matchTracking ?? undefined,
     });
   }
 
@@ -242,7 +290,7 @@ export class GameController {
     if (entry.status === 'corrupted' || !entry.save) {
       return { ok: false, error: entry.error ?? 'Dữ liệu ở ô lưu này bị hỏng hoặc sai phiên bản.' };
     }
-    this.applyLoadedSave(entry.save);
+    this.applyLoadedSave(entry.save, false);
     return { ok: true };
   }
 
@@ -271,11 +319,11 @@ export class GameController {
     if (!parsed.ok) {
       return { ok: false, error: parsed.error };
     }
-    this.applyLoadedSave(parsed.save);
+    this.applyLoadedSave(parsed.save, true);
     return { ok: true };
   }
 
-  private applyLoadedSave(save: GameSaveEnvelope): void {
+  private applyLoadedSave(save: GameSaveEnvelope, isImported: boolean): void {
     this.clearAiTimers();
     this.dismissCardToast();
     this.busy = false;
@@ -294,16 +342,31 @@ export class GameController {
     this.aiSpeech = {};
     this.state = cloneState(save.state);
 
+    if (save.matchTracking) {
+      const imported = isImported || save.matchTracking.isImportedSave;
+      this.matchTracking = {
+        ...save.matchTracking,
+        tacticTypesUsed: [...save.matchTracking.tacticTypesUsed],
+        isImportedSave: imported,
+        eligible: imported ? false : isMatchEligibleForProgress(this.playerConfigs, false),
+      };
+    } else {
+      this.matchNonce += 1;
+      this.matchTracking = createMatchTrackingState({
+        matchId: createMatchId(save.seed, Date.now(), this.matchNonce),
+        seats: this.playerConfigs,
+        isImportedSave: isImported,
+      });
+      if (!isImported) {
+        this.matchTracking.eligible = false;
+      }
+    }
+
     this.hud.setNewlyUnlockedChapterId(null);
     this.hud.setPlayerCharacters(this.seatCharacters);
     this.hud.closeAllOverlaysForLoadedGame();
     this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
-    this.scene.setPlayerVisuals(
-      this.seatCharacters.map((character, idx) => ({
-        playerId: idx,
-        character,
-      })),
-    );
+    this.syncPlayerVisuals();
     this.scene.setSelectedTile(null);
     this.scene.syncStateImmediate(this.state);
     this.renderHud();
@@ -497,12 +560,15 @@ export class GameController {
       })),
     });
 
-    this.scene.setPlayerVisuals(
-      this.seatCharacters.map((character, idx) => ({
-        playerId: idx,
-        character,
-      })),
-    );
+    this.matchNonce += 1;
+    this.matchTracking = createMatchTrackingState({
+      matchId: createMatchId(payload.seed, Date.now(), this.matchNonce),
+      seats: this.playerConfigs,
+      isImportedSave: false,
+      initialCash: this.state.players[0]?.cash ?? 1500,
+    });
+
+    this.syncPlayerVisuals();
     this.scene.setSelectedTile(null);
     this.scene.syncStateImmediate(this.state);
     this.writeAutosave();
@@ -552,6 +618,7 @@ export class GameController {
     this.errorMessage = null;
     this.state = result.state;
 
+    let newlyUnlockedAchievements: string[] = [];
     if (
       prevState.phase !== 'game_over' &&
       this.state.phase === 'game_over' &&
@@ -559,9 +626,44 @@ export class GameController {
     ) {
       const unlockRes = markCampaignChapterCompleted(this.state.campaign.chapterId);
       this.hud.setNewlyUnlockedChapterId(unlockRes.newlyUnlockedChapterId);
+      const synced = syncCampaignUnlocksIntoProgress(
+        readPlayerProgress(),
+        unlockRes.progress.completedChapterIds,
+      );
+      writePlayerProgress(synced.progress);
+      newlyUnlockedAchievements = synced.newlyUnlockedAchievementIds;
     }
 
     const newLogs = this.state.log.slice(prevLogLen);
+
+    if (this.matchTracking) {
+      const campaignProgress = readCampaignProgress();
+      const updated = updateProgressFromAction({
+        prevState,
+        nextState: this.state,
+        actorId: playerId,
+        action,
+        newLogs,
+        seats: this.playerConfigs,
+        tracking: this.matchTracking,
+        progress: readPlayerProgress(),
+        completedChapterIds: campaignProgress.completedChapterIds,
+      });
+      this.matchTracking = updated.tracking;
+      writePlayerProgress(updated.progress);
+      for (const id of updated.newlyUnlockedAchievementIds) {
+        if (!newlyUnlockedAchievements.includes(id)) {
+          newlyUnlockedAchievements.push(id);
+        }
+      }
+    }
+
+    if (newlyUnlockedAchievements.length > 0) {
+      this.hud.showAchievementUnlockedPopup(
+        newlyUnlockedAchievements[0] as Parameters<typeof this.hud.showAchievementUnlockedPopup>[0],
+      );
+    }
+
     const newCardLogged = newLogs.some((entry) => entry.type === 'card');
 
     if (shouldAutoCloseCardOnTurnChange(prevState.turn, this.state.turn, newCardLogged)) {
@@ -726,6 +828,12 @@ export class GameController {
 
   private renderHud(): void {
     this.syncCanRollState();
+    const progress = readPlayerProgress();
+    const humanIdx = this.playerConfigs.findIndex((s) => !s.isAi);
+    const tutorialTipId =
+      this.hasStartedMatch && humanIdx >= 0
+        ? getNextTutorialTipToShow(this.state, humanIdx, progress)
+        : null;
     this.hud.render(this.state, {
       busy: this.busy,
       errorMessage: this.errorMessage,
@@ -738,6 +846,8 @@ export class GameController {
       onSaveModalClosed: () => this.scheduleAiTurnIfNeeded(),
       reopenTradeWithFeedback:
         this.pendingHumanTradeDraft?.feedback ? this.pendingHumanTradeDraft : null,
+      matchTracking: this.matchTracking,
+      tutorialTipId,
     });
     if (this.pendingHumanTradeDraft?.feedback) {
       this.pendingHumanTradeDraft = null;

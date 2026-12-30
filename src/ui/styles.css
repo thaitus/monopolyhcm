@@ -3378,3 +3378,571 @@ body {
   flex-direction: column;
   gap: 8px;
 }
+
+/* ================= Đợt 6C (bản Steam dark): Thành tích, Đế quân cờ, Popup & Hướng dẫn ================= */
+.steam-ach-window {
+  width: 960px;
+  max-width: 94vw;
+  height: 86vh;
+  max-height: 920px;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #1b2838 0%, #121a24 100%);
+  color: #e2e8f0;
+  border: 2px solid #334e68;
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  font-family: "Be Vietnam Pro", system-ui, sans-serif;
+}
+
+.steam-ach-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px 24px 16px;
+  background: linear-gradient(90deg, #17212e 0%, #1e3246 100%);
+  border-bottom: 1px solid #2b4257;
+}
+
+.steam-ach-header-left {
+  flex: 1;
+  min-width: 0;
+}
+
+.steam-ach-game-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #66c0f4;
+}
+
+.steam-ach-title {
+  margin: 2px 0 8px;
+  font-family: "Baloo 2", "Be Vietnam Pro", system-ui, sans-serif;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #ffffff;
+}
+
+.steam-ach-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.steam-ach-counter {
+  font-size: 13px;
+  color: #c7d5e0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.steam-ach-counter strong {
+  color: #ffffff;
+}
+
+.steam-global-progress {
+  flex: 1;
+  max-width: 340px;
+  height: 10px;
+  border-radius: 999px;
+  background: #0e141b;
+  border: 1px solid #2b4257;
+  overflow: hidden;
+}
+
+.steam-global-progress span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #1a9fff, #66c0f4);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.steam-ach-note {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: #8f98a0;
+}
+
+.steam-ach-header-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.steam-btn {
+  background: #233344;
+  color: #e2e8f0;
+  border: 1px solid #3c5874;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.steam-btn:hover {
+  background: #2f455c;
+  border-color: #66c0f4;
+}
+
+.steam-btn-close {
+  background: #2b3c4e;
+}
+
+.steam-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 24px;
+  background: #141d26;
+  border-bottom: 1px solid #2b4257;
+}
+
+.steam-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 3px solid transparent;
+  color: #8f98a0;
+  padding: 11px 16px;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.steam-tab:hover {
+  color: #e2e8f0;
+}
+
+.steam-tab.active {
+  color: #ffffff;
+  border-bottom-color: #1a9fff;
+}
+
+.steam-ach-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 24px 18px;
+}
+
+.steam-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.steam-filter-group {
+  display: flex;
+  gap: 6px;
+}
+
+.steam-filter-btn {
+  background: #1e2c3a;
+  color: #c7d5e0;
+  border: 1px solid #324a62;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.steam-filter-btn.active {
+  background: #1a9fff;
+  color: #0b141d;
+  border-color: #66c0f4;
+  font-weight: 700;
+}
+
+.steam-search-input {
+  width: 260px;
+  background: #0e141b;
+  color: #f8fafc;
+  border: 1px solid #324a62;
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+  outline: none;
+}
+
+.steam-search-input:focus {
+  border-color: #66c0f4;
+}
+
+.steam-ach-scroll,
+.steam-cosmetics-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+
+.steam-group-heading {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #66c0f4;
+  margin: 10px 0 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #24374a;
+}
+
+.steam-group-heading span {
+  color: #8f98a0;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.steam-empty-line {
+  font-size: 13px;
+  color: #8f98a0;
+  padding: 10px 4px;
+}
+
+.steam-ach-row,
+.steam-hidden-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: #16202d;
+  border: 1px solid #223344;
+  border-radius: 8px;
+}
+
+.steam-ach-row.unlocked {
+  background: #1c2c3d;
+  border-color: #35506b;
+}
+
+.steam-ach-row.locked {
+  opacity: 0.85;
+}
+
+.steam-ach-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  flex-shrink: 0;
+  border: 2px solid #2b3a4a;
+}
+
+.steam-ach-icon.unlocked {
+  border: 2px solid #f59e0b;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+}
+
+.steam-ach-icon.locked {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+.hidden-summary-icon {
+  background: #0e141b;
+  border: 2px dashed #475569;
+  color: #94a3b8;
+  font-weight: 800;
+  font-size: 26px;
+}
+
+.steam-ach-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.steam-ach-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.steam-ach-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #334155;
+  color: #facc15;
+}
+
+.steam-ach-desc {
+  font-size: 12.5px;
+  color: #a9b8c6;
+  margin-top: 2px;
+}
+
+.steam-row-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  max-width: 320px;
+}
+
+.steam-row-progress-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  background: #0e141b;
+  overflow: hidden;
+}
+
+.steam-row-progress-track span {
+  display: block;
+  height: 100%;
+  background: #1a9fff;
+  border-radius: 999px;
+}
+
+.steam-row-progress-text {
+  font-size: 11px;
+  font-weight: 700;
+  color: #c7d5e0;
+  font-variant-numeric: tabular-nums;
+}
+
+.steam-ach-right {
+  text-align: right;
+  flex-shrink: 0;
+  min-width: 126px;
+}
+
+.steam-ach-date-label {
+  font-size: 10.5px;
+  color: #8f98a0;
+}
+
+.steam-ach-date {
+  font-size: 12px;
+  font-weight: 600;
+  color: #c7d5e0;
+  font-variant-numeric: tabular-nums;
+}
+
+.steam-ach-date.muted {
+  color: #64748b;
+}
+
+.steam-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.steam-stat-tile {
+  background: #16202d;
+  border: 1px solid #2b4257;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.steam-stat-tile span {
+  font-size: 12px;
+  color: #8f98a0;
+}
+
+.steam-stat-tile strong {
+  font-family: "Baloo 2", "Be Vietnam Pro", system-ui, sans-serif;
+  font-size: 22px;
+  color: #66c0f4;
+  font-variant-numeric: tabular-nums;
+}
+
+.steam-token-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+
+.steam-token-card {
+  background: #16202d;
+  border: 2px solid #2b4257;
+  border-radius: 10px;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.steam-token-card:hover:not(:disabled) {
+  border-color: #66c0f4;
+  transform: translateY(-2px);
+}
+
+.steam-token-card.equipped {
+  border-color: #f59e0b;
+  background: #1f2f3f;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.25);
+}
+
+.steam-token-card.locked {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.token-base-preview-svg {
+  width: 60px;
+  height: 60px;
+}
+
+.steam-token-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.steam-token-meta {
+  font-size: 11px;
+  color: #a9b8c6;
+  font-weight: 600;
+}
+
+.steam-pref-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  background: #16202d;
+  border: 1px solid #2b4257;
+  border-radius: 8px;
+}
+
+/* Popup mở khóa thành tích kiểu Steam (GÓC DƯỚI TRÁI — không che nút hành động bên phải) */
+.achievement-popup {
+  position: absolute;
+  bottom: 24px;
+  left: 24px;
+  width: 390px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(135deg, #1b2838 0%, #101822 100%);
+  color: #f8fafc;
+  border: 2px solid #2f4b66;
+  border-left: 4px solid #f59e0b;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+  z-index: 95;
+  cursor: pointer;
+  text-align: left;
+  animation: achSlideInBottomLeft 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes achSlideInBottomLeft {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.achievement-popup-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 6px;
+  border: 2px solid #f59e0b;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  flex-shrink: 0;
+}
+
+.achievement-popup-kicker {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #66c0f4;
+}
+
+.achievement-popup-title {
+  font-family: "Baloo 2", "Be Vietnam Pro", system-ui, sans-serif;
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.15;
+}
+
+.achievement-popup-desc {
+  font-size: 12px;
+  color: #c7d5e0;
+  margin-top: 2px;
+}
+
+/* Thẻ hướng dẫn người mới */
+.tutorial-tip-card {
+  position: absolute;
+  top: 760px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 420px;
+  background: #fffbeb;
+  border: 2.5px solid #f59e0b;
+  border-radius: 14px;
+  padding: 10px 12px;
+  box-shadow: 0 8px 20px rgba(30, 41, 59, 0.16);
+  z-index: 45;
+}
+
+.tutorial-tip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  color: #1e293b;
+  margin-bottom: 4px;
+}
+
+.tutorial-tip-badge {
+  font-size: 10px;
+  font-weight: 800;
+  background: #f59e0b;
+  color: #ffffff;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.tutorial-tip-body {
+  font-size: 12.5px;
+  color: #334155;
+  line-height: 1.38;
+  margin-bottom: 8px;
+}
+
+.tutorial-tip-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}

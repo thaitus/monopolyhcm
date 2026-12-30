@@ -60,3 +60,18 @@ export {
   type CampaignOpponentConfig,
   type CampaignWinRequirement,
 } from './campaigns';
+export {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_MAP,
+  TOKEN_BASES,
+  TOKEN_BASE_IDS,
+  TUTORIAL_TIPS,
+  TUTORIAL_TIP_MAP,
+  type AchievementId,
+  type AchievementDifficulty,
+  type AchievementConfig,
+  type TokenBaseId,
+  type TokenBaseConfig,
+  type TutorialTipId,
+  type TutorialTipConfig,
+} from './achievements';

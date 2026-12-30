@@ -6,6 +6,7 @@ import {
   PROPERTY_GROUPS,
   type CharacterConfig,
   type TileConfig,
+  type TokenBaseId,
 } from '../data';
 import { getDecisionPlayerId, type GameState } from '../core';
 import { getCharacterTokenSrc } from '../assets/portraits';
@@ -34,6 +35,7 @@ import {
 export interface PlayerVisual {
   playerId: number;
   character: CharacterConfig;
+  tokenBaseId?: TokenBaseId;
 }
 
 export interface BoardSceneCallbacks {
@@ -1358,6 +1360,9 @@ export class BoardScene extends Phaser.Scene {
       const glow = this.add.circle(0, 0, baseR + 3, 0xf59e0b, 0.35);
       glow.setStrokeStyle(2.5, 0xf59e0b, 0.95);
 
+      // Đế / huy hiệu mở khóa theo Chiến dịch (vẫn giữ rõ mặt tròn nhân vật phía trên)
+      const baseBadge = this.createTokenBaseGraphic(visual.tokenBaseId ?? 'none', baseR);
+
       // Viền trắng đậm cho quân cờ
       const whiteRim = this.add.circle(0, 0, baseR, 0xffffff, 1);
       whiteRim.setStrokeStyle(1.8, 0x2b2d42, 0.9);
@@ -1372,10 +1377,87 @@ export class BoardScene extends Phaser.Scene {
             Phaser.Display.Color.HexStringToColor(visual.character.color).color,
           );
 
-      container.add([shadow, glow, whiteRim, sprite]);
+      const children: Phaser.GameObjects.GameObject[] = [shadow, glow];
+      if (baseBadge) children.push(baseBadge);
+      children.push(whiteRim, sprite);
+      container.add(children);
       this.tokenContainers.set(visual.playerId, container);
       this.tokenGlows.set(visual.playerId, glow);
     }
+  }
+
+  private createTokenBaseGraphic(
+    baseId: TokenBaseId,
+    baseR: number,
+  ): Phaser.GameObjects.Graphics | null {
+    if (baseId === 'none') return null;
+    const g = this.add.graphics();
+    if (baseId === 'motorbike') {
+      // Đế xe máy Sài Gòn: thân xanh + 2 bánh tối dưới chân dung
+      g.fillStyle(0x0284c7, 1);
+      g.lineStyle(1.5, 0x2b2d42, 1);
+      g.fillRoundedRect(-baseR - 4, baseR - 9, (baseR + 4) * 2, 11, 5);
+      g.strokeRoundedRect(-baseR - 4, baseR - 9, (baseR + 4) * 2, 11, 5);
+      g.fillStyle(0x1e293b, 1);
+      g.fillCircle(-baseR + 3, baseR + 2, 4);
+      g.fillCircle(baseR - 3, baseR + 2, 4);
+      g.fillStyle(0xfef08a, 1);
+      g.fillCircle(baseR + 1, baseR - 5, 2.2);
+      return g;
+    }
+    if (baseId === 'banh_mi') {
+      // Đế xe bánh mì: khung kem ấm + sọc cam
+      g.fillStyle(0xfef3c7, 1);
+      g.lineStyle(1.5, 0x2b2d42, 1);
+      g.fillRoundedRect(-baseR - 5, baseR - 10, (baseR + 5) * 2, 12, 4);
+      g.strokeRoundedRect(-baseR - 5, baseR - 10, (baseR + 5) * 2, 12, 4);
+      g.fillStyle(0xd97706, 1);
+      g.fillRect(-baseR - 3, baseR - 3, (baseR + 3) * 2, 4);
+      g.fillStyle(0x1e293b, 1);
+      g.fillCircle(-baseR + 3, baseR + 2, 3.2);
+      g.fillCircle(baseR - 3, baseR + 2, 3.2);
+      return g;
+    }
+    if (baseId === 'canoe') {
+      // Đế ca nô xanh biển + vệt sóng trắng
+      g.fillStyle(0x0d9488, 1);
+      g.lineStyle(1.5, 0x2b2d42, 1);
+      g.beginPath();
+      g.moveTo(-baseR - 6, baseR - 6);
+      g.lineTo(baseR + 6, baseR - 6);
+      g.lineTo(baseR + 2, baseR + 4);
+      g.lineTo(-baseR - 2, baseR + 4);
+      g.closePath();
+      g.fillPath();
+      g.strokePath();
+      g.lineStyle(1.5, 0xe0f2fe, 1);
+      g.beginPath();
+      g.moveTo(-baseR - 2, baseR - 1);
+      g.lineTo(baseR + 2, baseR - 1);
+      g.strokePath();
+      return g;
+    }
+    // gold_tower: đế tháp vàng ánh kim + 2 đỉnh vương miện nhỏ hai bên
+    g.fillStyle(0xfacc15, 1);
+    g.lineStyle(1.5, 0x713f12, 1);
+    g.fillRoundedRect(-baseR - 5, baseR - 8, (baseR + 5) * 2, 10, 3);
+    g.strokeRoundedRect(-baseR - 5, baseR - 8, (baseR + 5) * 2, 10, 3);
+    g.fillStyle(0xfef08a, 1);
+    g.beginPath();
+    g.moveTo(-baseR - 4, baseR - 8);
+    g.lineTo(-baseR - 1, baseR - 16);
+    g.lineTo(-baseR + 3, baseR - 8);
+    g.closePath();
+    g.fillPath();
+    g.strokePath();
+    g.beginPath();
+    g.moveTo(baseR + 4, baseR - 8);
+    g.lineTo(baseR + 1, baseR - 16);
+    g.lineTo(baseR - 3, baseR - 8);
+    g.closePath();
+    g.fillPath();
+    g.strokePath();
+    return g;
   }
 
   private placeAllTokens(state: GameState): void {

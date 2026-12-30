@@ -1,4 +1,6 @@
 import {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_MAP,
   AI_DIFFICULTIES,
   BOARD_TILES,
   CAMPAIGN_CHAPTERS,
@@ -10,6 +12,9 @@ import {
   PROPERTY_GROUPS,
   TACTIC_CARDS,
   TACTIC_RULES,
+  TOKEN_BASES,
+  TUTORIAL_TIP_MAP,
+  type AchievementId,
   type AiDifficulty,
   type AiExpression,
   type AiPersonalityId,
@@ -18,6 +23,8 @@ import {
   type CharacterConfig,
   type TacticCardId,
   type TileConfig,
+  type TokenBaseId,
+  type TutorialTipId,
 } from '../data';
 import {
   calculateRent,
@@ -33,6 +40,7 @@ import {
   countPlayerBuildings,
   createDefaultSeatDrafts,
   findNearestTileIndex,
+  getAchievementProgress,
   getActiveCityEventInfo,
   getCardById,
   getCharacterConfigById,
@@ -61,12 +69,15 @@ import {
   type GameAction,
   type GameLogEntry,
   type GameState,
+  type MatchTrackingState,
+  type PlayerProgressState,
   type SavedSeatConfig,
   type SeatSetupDraft,
   type TradeOffer,
 } from '../core';
 import { getCharacterPortraitSrc } from '../assets/portraits';
 import { CARD_SLOT_RECT } from '../game/layout';
+import { isSoundMuted, playAchievementSound, setSoundMuted } from './audio';
 import {
   getNextCampaignChapterId,
   type CampaignProgress,
@@ -131,6 +142,10 @@ export interface HudCallbacks {
   onExportSlotSave: (slotId: SaveSlotId) => { ok: true } | { ok: false; error: string };
   onImportSaveFile: (file: File) => Promise<{ ok: true } | { ok: false; error: string }>;
   onGetCampaignProgress: () => CampaignProgress;
+  onGetPlayerProgress: () => PlayerProgressState;
+  onSelectTokenBase: (baseId: TokenBaseId) => void;
+  onDismissTutorialTip: (tipId: TutorialTipId) => void;
+  onSetTutorialDisabled: (disabled: boolean) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -177,6 +192,8 @@ export class HudOverlay {
   private toastHost!: HTMLElement;
   private eventHost!: HTMLElement;
   private campaignHost!: HTMLElement;
+  private achievementPopupHost!: HTMLElement;
+  private tutorialHost!: HTMLElement;
 
   private lastLogLength = 0;
   private customBidAmount: number | null = null;
@@ -206,9 +223,18 @@ export class HudOverlay {
   private saveModalOpen = false;
   private saveModalFromSetup = false;
   private saveModalFeedback: { kind: 'success' | 'error'; message: string } | null = null;
+  private achievementsModalOpen = false;
+  private achievementsModalFromSetup = false;
+  private achievementsActiveTab: 'achievements' | 'cosmetics' = 'achievements';
+  private achievementsFilter: 'all' | 'unlocked' | 'locked' = 'all';
+  private achievementsSearch = '';
+  private activeAchievementPopupId: AchievementId | null = null;
+  private achievementPopupTimer: number | null = null;
+  private lastMatchTracking: MatchTrackingState | null = null;
   private onSaveModalClosed: (() => void) | null = null;
   private modalRenderSignature = '';
   private lastSpeechMap: Record<number, AiSpeechState | undefined> = {};
+  private lastPlayerConfigs: AiSlotConfig[] = [];
   private lastSpeedMultiplier: 1 | 2 | 4 = 1;
   private lastSkipAnimations = false;
   private lastRenderContext: {
@@ -243,7 +269,7 @@ export class HudOverlay {
   }
 
   isSaveModalOpen(): boolean {
-    return this.saveModalOpen;
+    return this.saveModalOpen || this.achievementsModalOpen;
   }
 
   isBlockingModalOpen(): boolean {
@@ -251,6 +277,7 @@ export class HudOverlay {
       this.setupOpen ||
       this.pendingIntroPayload !== null ||
       this.saveModalOpen ||
+      this.achievementsModalOpen ||
       this.assetModalOpen ||
       this.tradeModalOpen ||
       this.skillConfirmOpen ||
@@ -266,6 +293,8 @@ export class HudOverlay {
     this.saveModalOpen = false;
     this.saveModalFromSetup = false;
     this.saveModalFeedback = null;
+    this.achievementsModalOpen = false;
+    this.achievementsModalFromSetup = false;
     this.assetModalOpen = false;
     this.tradeModalOpen = false;
     this.tradeDraft = null;
@@ -307,6 +336,8 @@ export class HudOverlay {
 
       <div id="hud-campaign-host"></div>
       <div id="hud-event-host"></div>
+      <div id="hud-tutorial-host"></div>
+      <div id="hud-achievement-popup-host"></div>
       <div id="hud-drawer-host"></div>
       <div id="hud-toast-host"></div>
       <div id="hud-modal-host"></div>
@@ -319,9 +350,447 @@ export class HudOverlay {
     this.actionButtons = this.root.querySelector('#hud-action-buttons')!;
     this.campaignHost = this.root.querySelector('#hud-campaign-host')!;
     this.eventHost = this.root.querySelector('#hud-event-host')!;
+    this.tutorialHost = this.root.querySelector('#hud-tutorial-host')!;
+    this.achievementPopupHost = this.root.querySelector('#hud-achievement-popup-host')!;
     this.modalHost = this.root.querySelector('#hud-modal-host')!;
     this.drawerHost = this.root.querySelector('#hud-drawer-host')!;
     this.toastHost = this.root.querySelector('#hud-toast-host')!;
+  }
+
+  showAchievementUnlockedPopup(achievementId: AchievementId): void {
+    this.activeAchievementPopupId = achievementId;
+    if (this.achievementPopupTimer !== null) {
+      window.clearTimeout(this.achievementPopupTimer);
+      this.achievementPopupTimer = null;
+    }
+    playAchievementSound();
+    this.renderAchievementPopup();
+    this.achievementPopupTimer = window.setTimeout(() => {
+      this.activeAchievementPopupId = null;
+      this.achievementPopupTimer = null;
+      this.renderAchievementPopup();
+    }, 5200);
+  }
+
+  openAchievementsModal(fromSetup: boolean): void {
+    this.achievementsModalOpen = true;
+    this.achievementsModalFromSetup = fromSetup;
+    this.modalRenderSignature = 'achievements_modal';
+    this.renderAchievementsModal();
+  }
+
+  private formatUnlockDateTime(iso: string): string {
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} • ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch {
+      return '';
+    }
+  }
+
+  private getAchievementIconBg(id: AchievementId): string {
+    const palette: Record<AchievementId, string> = {
+      landlord_warm_hands: 'linear-gradient(135deg,#2563eb,#1d4ed8)',
+      auction_king: 'linear-gradient(135deg,#d97706,#92400e)',
+      smooth_merchant: 'linear-gradient(135deg,#059669,#065f46)',
+      capital_juggler: 'linear-gradient(135deg,#7c3aed,#4c1d95)',
+      skyscraper_tycoon: 'linear-gradient(135deg,#0284c7,#0c4a6e)',
+      saigon_boss: 'linear-gradient(135deg,#ca8a04,#854d0e)',
+      first_game: 'linear-gradient(135deg,#0ea5e9,#0369a1)',
+      rookie_buyer: 'linear-gradient(135deg,#e11d48,#9f1239)',
+      campaign_c1: 'linear-gradient(135deg,#16a34a,#14532d)',
+      saigon_resident: 'linear-gradient(135deg,#92400e,#451a03)',
+      auction_hunter: 'linear-gradient(135deg,#dc2626,#7f1d1d)',
+      skill_master: 'linear-gradient(135deg,#eab308,#a16207)',
+      tactic_master: 'linear-gradient(135deg,#9333ea,#581c87)',
+      transit_baron: 'linear-gradient(135deg,#0891b2,#164e63)',
+      real_estate_mogul: 'linear-gradient(135deg,#06b6d4,#0e7490)',
+      beat_three_hard: 'linear-gradient(135deg,#ea580c,#7c2d12)',
+      traffic_jam_king: 'linear-gradient(135deg,#f97316,#9a3412)',
+      triple_doubles_curse: 'linear-gradient(135deg,#6366f1,#312e81)',
+      bankrupt_first: 'linear-gradient(135deg,#64748b,#334155)',
+      comeback_king: 'linear-gradient(135deg,#ec4899,#9d174d)',
+    };
+    return palette[id] ?? 'linear-gradient(135deg,#334155,#1e293b)';
+  }
+
+  private renderAchievementRowHtml(
+    ach: (typeof ACHIEVEMENTS)[number],
+    unlockedAt: string | null,
+    progress: PlayerProgressState,
+    completedChapterIds: readonly CampaignChapterId[],
+  ): string {
+    const unlocked = Boolean(unlockedAt);
+    const prog = getAchievementProgress(ach, progress, completedChapterIds, this.lastMatchTracking);
+    const pct = prog ? Math.min(100, Math.round((prog.current / prog.max) * 100)) : unlocked ? 100 : 0;
+    const bg = unlocked ? this.getAchievementIconBg(ach.id) : 'linear-gradient(135deg,#2a3542,#1c242e)';
+    return `
+      <div class="steam-ach-row ${unlocked ? 'unlocked' : 'locked'}">
+        <div class="steam-ach-icon ${unlocked ? 'unlocked' : 'locked'}" style="background:${bg};">
+          <span>${ach.icon}</span>
+        </div>
+        <div class="steam-ach-info">
+          <div class="steam-ach-name">${escapeHtml(ach.name)}${ach.hidden && unlocked ? ' <span class="steam-ach-tag">Ẩn</span>' : ''}</div>
+          <div class="steam-ach-desc">${escapeHtml(ach.description)}</div>
+          ${
+            prog && !unlocked
+              ? `<div class="steam-row-progress">
+                   <div class="steam-row-progress-track"><span style="width:${pct}%"></span></div>
+                   <span class="steam-row-progress-text">${prog.current}/${prog.max}</span>
+                 </div>`
+              : ''
+          }
+        </div>
+        <div class="steam-ach-right">
+          ${
+            unlocked && unlockedAt
+              ? `<div class="steam-ach-date-label">Mở khóa lúc</div><div class="steam-ach-date">${this.formatUnlockDateTime(unlockedAt)}</div>`
+              : prog
+                ? `<div class="steam-ach-date muted">${prog.current}/${prog.max}</div>`
+                : `<div class="steam-ach-date muted">Chưa mở</div>`
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  private buildAchievementsListInnerHtml(): string {
+    const progress = this.callbacks.onGetPlayerProgress();
+    const campaign = this.callbacks.onGetCampaignProgress();
+    const query = this.achievementsSearch.trim().toLowerCase();
+
+    const matchesQuery = (ach: (typeof ACHIEVEMENTS)[number]): boolean => {
+      if (!query) return true;
+      return (
+        ach.name.toLowerCase().includes(query) ||
+        ach.description.toLowerCase().includes(query)
+      );
+    };
+
+    const unlockedItems = ACHIEVEMENTS.filter(
+      (a) => Boolean(progress.unlockedAchievements[a.id]) && matchesQuery(a),
+    ).sort((a, b) => {
+      const ta = progress.unlockedAchievements[a.id] ?? '';
+      const tb = progress.unlockedAchievements[b.id] ?? '';
+      return tb.localeCompare(ta); // mới nhất lên trên
+    });
+
+    const lockedVisibleItems = ACHIEVEMENTS.filter(
+      (a) => !progress.unlockedAchievements[a.id] && !a.hidden && matchesQuery(a),
+    );
+    const hiddenLockedCount = ACHIEVEMENTS.filter(
+      (a) => !progress.unlockedAchievements[a.id] && a.hidden,
+    ).length;
+
+    const showUnlocked = this.achievementsFilter === 'all' || this.achievementsFilter === 'unlocked';
+    const showLocked = this.achievementsFilter === 'all' || this.achievementsFilter === 'locked';
+
+    let html = '';
+
+    if (showUnlocked) {
+      html += `<div class="steam-group-heading">ĐÃ MỞ KHÓA <span>(${unlockedItems.length})</span></div>`;
+      if (unlockedItems.length === 0) {
+        html += `<div class="steam-empty-line">${query ? 'Không có thành tích đã mở khớp từ khóa.' : 'Chưa mở khóa thành tích nào. Hãy bắt đầu một ván đấu!'}</div>`;
+      } else {
+        html += unlockedItems
+          .map((ach) =>
+            this.renderAchievementRowHtml(
+              ach,
+              progress.unlockedAchievements[ach.id] ?? null,
+              progress,
+              campaign.completedChapterIds,
+            ),
+          )
+          .join('');
+      }
+    }
+
+    if (showLocked) {
+      html += `<div class="steam-group-heading">CHƯA MỞ KHÓA <span>(${lockedVisibleItems.length + (query ? 0 : hiddenLockedCount)})</span></div>`;
+      if (lockedVisibleItems.length === 0 && (query || hiddenLockedCount === 0)) {
+        html += `<div class="steam-empty-line">${query ? 'Không có thành tích chưa mở khớp từ khóa.' : 'Bạn đã mở toàn bộ thành tích hiển thị!'}</div>`;
+      } else {
+        html += lockedVisibleItems
+          .map((ach) =>
+            this.renderAchievementRowHtml(ach, null, progress, campaign.completedChapterIds),
+          )
+          .join('');
+      }
+      if (!query && hiddenLockedCount > 0) {
+        html += `
+          <div class="steam-hidden-summary">
+            <div class="steam-ach-icon hidden-summary-icon"><span>?</span></div>
+            <div class="steam-ach-info">
+              <div class="steam-ach-name">Còn ${hiddenLockedCount} thành tích ẩn</div>
+              <div class="steam-ach-desc">Chi tiết từng thành tích sẽ lộ ra sau khi bạn tự mở khóa trong lúc chơi.</div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    return html;
+  }
+
+  private renderAchievementPopup(): void {
+    const id = this.activeAchievementPopupId;
+    if (!id) {
+      this.achievementPopupHost.innerHTML = '';
+      return;
+    }
+    const cfg = ACHIEVEMENT_MAP[id];
+    if (!cfg) {
+      this.achievementPopupHost.innerHTML = '';
+      return;
+    }
+    const bg = this.getAchievementIconBg(id);
+    this.achievementPopupHost.innerHTML = `
+      <button class="achievement-popup hud-interactive" id="btn-ach-popup" type="button">
+        <div class="achievement-popup-icon" style="background:${bg};"><span>${cfg.icon}</span></div>
+        <div class="achievement-popup-body">
+          <div class="achievement-popup-kicker">MỞ KHÓA THÀNH TÍCH</div>
+          <div class="achievement-popup-title">${escapeHtml(cfg.name)}</div>
+          <div class="achievement-popup-desc">${escapeHtml(cfg.description)}</div>
+        </div>
+      </button>
+    `;
+    this.achievementPopupHost.querySelector('#btn-ach-popup')?.addEventListener('click', () => {
+      this.activeAchievementPopupId = null;
+      if (this.achievementPopupTimer !== null) {
+        window.clearTimeout(this.achievementPopupTimer);
+        this.achievementPopupTimer = null;
+      }
+      this.renderAchievementPopup();
+      this.openAchievementsModal(this.setupOpen);
+    });
+  }
+
+  private renderTokenBasePreviewSvg(baseId: TokenBaseId, portraitSrc: string): string {
+    const baseArt =
+      baseId === 'motorbike'
+        ? `<rect x="4" y="42" width="56" height="14" rx="7" fill="#0284C7" stroke="#2B2D42" stroke-width="2.5"/>
+           <circle cx="16" cy="57" r="6" fill="#1E293B"/>
+           <circle cx="48" cy="57" r="6" fill="#1E293B"/>
+           <circle cx="52" cy="48" r="3" fill="#FEF08A"/>`
+        : baseId === 'banh_mi'
+          ? `<rect x="4" y="41" width="56" height="15" rx="6" fill="#FEF3C7" stroke="#2B2D42" stroke-width="2.5"/>
+             <rect x="6" y="49" width="52" height="5" fill="#D97706"/>
+             <circle cx="16" cy="57" r="5" fill="#1E293B"/>
+             <circle cx="48" cy="57" r="5" fill="#1E293B"/>`
+          : baseId === 'canoe'
+            ? `<polygon points="2,44 62,44 55,58 9,58" fill="#0D9488" stroke="#2B2D42" stroke-width="2.5"/>
+               <line x1="12" y1="51" x2="52" y2="51" stroke="#E0F2FE" stroke-width="2.5" stroke-linecap="round"/>`
+            : baseId === 'gold_tower'
+              ? `<rect x="6" y="43" width="52" height="13" rx="4" fill="#FACC15" stroke="#713F12" stroke-width="2.5"/>
+                 <polygon points="8,43 13,30 20,43" fill="#FEF08A" stroke="#713F12" stroke-width="2"/>
+                 <polygon points="56,43 51,30 44,43" fill="#FEF08A" stroke="#713F12" stroke-width="2"/>`
+              : '';
+    return `
+      <svg viewBox="0 0 64 64" class="token-base-preview-svg" aria-hidden="true">
+        <defs>
+          <clipPath id="tb-clip-${baseId}">
+            <circle cx="32" cy="27" r="21" />
+          </clipPath>
+        </defs>
+        ${baseArt}
+        <circle cx="32" cy="27" r="23" fill="#FFFFFF" stroke="#2B2D42" stroke-width="2.5"/>
+        <image href="${portraitSrc}" x="11" y="6" width="42" height="42" clip-path="url(#tb-clip-${baseId})" preserveAspectRatio="xMidYMid slice"/>
+      </svg>
+    `;
+  }
+
+  private renderAchievementsModal(): void {
+    const progress = this.callbacks.onGetPlayerProgress();
+    const unlockedCount = Object.keys(progress.unlockedAchievements).length;
+    const totalCount = ACHIEVEMENTS.length;
+    const pct = Math.round((unlockedCount / totalCount) * 100);
+    const muted = isSoundMuted();
+    const samplePortrait = this.catalogPortraits[DEFAULT_CHARACTERS[0].id] ?? '';
+
+    const tokenBasesHtml = TOKEN_BASES.map((base) => {
+      const unlocked = progress.unlockedTokenBases.includes(base.id);
+      const equipped = progress.selectedTokenBase === base.id;
+      return `
+        <button class="steam-token-card ${equipped ? 'equipped' : ''} ${unlocked ? '' : 'locked'}" data-token-base="${base.id}" type="button" ${unlocked ? '' : 'disabled'}>
+          ${this.renderTokenBasePreviewSvg(base.id, samplePortrait)}
+          <div class="steam-token-name">${escapeHtml(base.name)}</div>
+          <div class="steam-token-meta">${equipped ? '✓ Đang dùng' : unlocked ? 'Bấm để chọn' : `🔒 ${escapeHtml(base.unlockLabel)}`}</div>
+        </button>
+      `;
+    }).join('');
+
+    const tabAchievementsHtml = `
+      <div class="steam-toolbar">
+        <div class="steam-filter-group">
+          <button class="steam-filter-btn ${this.achievementsFilter === 'all' ? 'active' : ''}" data-ach-filter="all" type="button">Tất cả</button>
+          <button class="steam-filter-btn ${this.achievementsFilter === 'unlocked' ? 'active' : ''}" data-ach-filter="unlocked" type="button">Đã mở</button>
+          <button class="steam-filter-btn ${this.achievementsFilter === 'locked' ? 'active' : ''}" data-ach-filter="locked" type="button">Chưa mở</button>
+        </div>
+        <input class="steam-search-input" id="steam-ach-search" type="search" placeholder="Tìm thành tích..." value="${escapeHtml(this.achievementsSearch)}" />
+      </div>
+      <div class="steam-ach-scroll" id="steam-ach-list">
+        ${this.buildAchievementsListInnerHtml()}
+      </div>
+    `;
+
+    const tabCosmeticsHtml = `
+      <div class="steam-cosmetics-scroll">
+        <div class="steam-group-heading">THỐNG KÊ CƠ BẢN</div>
+        <div class="steam-stats-grid">
+          <div class="steam-stat-tile"><span>Ván đã chơi</span><strong>${progress.stats.gamesPlayed}</strong></div>
+          <div class="steam-stat-tile"><span>Thắng / Thua</span><strong>${progress.stats.wins} / ${progress.stats.losses}</strong></div>
+          <div class="steam-stat-tile"><span>Phá sản</span><strong>${progress.stats.bankruptcies}</strong></div>
+          <div class="steam-stat-tile"><span>Đấu giá thắng</span><strong>${progress.stats.totalAuctionWins}</strong></div>
+          <div class="steam-stat-tile"><span>Kỹ năng đã dùng</span><strong>${progress.stats.totalActiveSkillsUsed}</strong></div>
+          <div class="steam-stat-tile"><span>Tài sản cao nhất</span><strong>${progress.stats.bestNetWorth > 0 ? formatMoney(progress.stats.bestNetWorth) : '—'}</strong></div>
+        </div>
+
+        <div class="steam-group-heading" style="margin-top:16px;">ĐẾ QUÂN CỜ MỞ KHÓA THEO CHIẾN DỊCH <span>(luôn thấy rõ mặt nhân vật)</span></div>
+        <div class="steam-token-grid">${tokenBasesHtml}</div>
+
+        <div class="steam-group-heading" style="margin-top:16px;">HƯỚNG DẪN NGƯỜI MỚI</div>
+        <div class="steam-pref-row">
+          <div>
+            <div class="steam-ach-name">Thẻ hướng dẫn trong ván đấu</div>
+            <div class="steam-ach-desc">Hiển thị 5 thẻ mẹo ngắn khi gặp tình huống mới lần đầu.</div>
+          </div>
+          <button class="steam-btn" id="btn-toggle-tutorial" type="button">${progress.tutorialDisabled ? '💡 Bật lại hướng dẫn' : '🙈 Tắt hướng dẫn'}</button>
+        </div>
+      </div>
+    `;
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="steam-ach-window">
+          <div class="steam-ach-header">
+            <div class="steam-ach-header-left">
+              <div class="steam-ach-game-kicker">TRÙM PHỐ SÀI GÒN</div>
+              <h2 class="steam-ach-title">Thành tích của bạn</h2>
+              <div class="steam-ach-summary-row">
+                <span class="steam-ach-counter"><strong>${unlockedCount}/${totalCount}</strong> đã mở (${pct}%)</span>
+                <div class="steam-global-progress"><span style="width:${pct}%"></span></div>
+              </div>
+              <div class="steam-ach-note">Chỉ tính ván có đúng 1 người chơi đấu AI • Không tính file nhập ngoài</div>
+            </div>
+            <div class="steam-ach-header-actions">
+              <button class="steam-btn" id="btn-ach-mute" type="button" title="Bật/tắt âm thanh">${muted ? '🔇 Đã tắt tiếng' : '🔊 Âm thanh'}</button>
+              <button class="steam-btn steam-btn-close" id="btn-close-achievements" type="button">Đóng</button>
+            </div>
+          </div>
+
+          <div class="steam-tabs">
+            <button class="steam-tab ${this.achievementsActiveTab === 'achievements' ? 'active' : ''}" data-ach-tab="achievements" type="button">🏆 Thành tích (${unlockedCount}/${totalCount})</button>
+            <button class="steam-tab ${this.achievementsActiveTab === 'cosmetics' ? 'active' : ''}" data-ach-tab="cosmetics" type="button">♟️ Đế quân cờ &amp; Thống kê</button>
+          </div>
+
+          <div class="steam-ach-body">
+            ${this.achievementsActiveTab === 'achievements' ? tabAchievementsHtml : tabCosmeticsHtml}
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-ach-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.achTab as 'achievements' | 'cosmetics';
+        if (nextTab === this.achievementsActiveTab) return;
+        this.achievementsActiveTab = nextTab;
+        this.renderAchievementsModal();
+      });
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-ach-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextFilter = btn.dataset.achFilter as 'all' | 'unlocked' | 'locked';
+        if (nextFilter === this.achievementsFilter) return;
+        this.achievementsFilter = nextFilter;
+        this.renderAchievementsModal();
+      });
+    });
+
+    const searchInput = this.modalHost.querySelector<HTMLInputElement>('#steam-ach-search');
+    searchInput?.addEventListener('input', () => {
+      this.achievementsSearch = searchInput.value;
+      const listHost = this.modalHost.querySelector<HTMLElement>('#steam-ach-list');
+      if (listHost) {
+        listHost.innerHTML = this.buildAchievementsListInnerHtml();
+      }
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-token-base]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const baseId = btn.dataset.tokenBase as TokenBaseId;
+        this.callbacks.onSelectTokenBase(baseId);
+        this.renderAchievementsModal();
+      });
+    });
+
+    this.modalHost.querySelector('#btn-toggle-tutorial')?.addEventListener('click', () => {
+      const current = this.callbacks.onGetPlayerProgress();
+      this.callbacks.onSetTutorialDisabled(!current.tutorialDisabled);
+      this.renderAchievementsModal();
+    });
+
+    this.modalHost.querySelector('#btn-ach-mute')?.addEventListener('click', () => {
+      setSoundMuted(!isSoundMuted());
+      this.renderAchievementsModal();
+      if (this.lastRenderContext) {
+        const ctx = this.lastRenderContext;
+        this.renderSideColumns(ctx.state, ctx.decisionPlayerId, this.lastPlayerConfigs, this.lastSpeechMap);
+      }
+    });
+
+    this.modalHost.querySelector('#btn-close-achievements')?.addEventListener('click', () => {
+      this.achievementsModalOpen = false;
+      this.modalRenderSignature = '';
+      if (this.achievementsModalFromSetup && this.setupOpen) {
+        this.achievementsModalFromSetup = false;
+        this.renderSetupModalContents();
+        return;
+      }
+      this.achievementsModalFromSetup = false;
+      this.modalHost.innerHTML = '';
+      this.onSaveModalClosed?.();
+      if (this.lastRenderContext) {
+        const ctx = this.lastRenderContext;
+        this.renderPhaseModals(ctx.state, ctx.decisionPlayerId, ctx.busy, ctx.isAiTurn);
+      }
+    });
+  }
+
+  private renderTutorialTip(tipId: TutorialTipId | null): void {
+    if (!tipId || this.setupOpen || this.pendingIntroPayload !== null || this.achievementsModalOpen || this.saveModalOpen) {
+      this.tutorialHost.innerHTML = '';
+      return;
+    }
+    const cfg = TUTORIAL_TIP_MAP[tipId];
+    if (!cfg) {
+      this.tutorialHost.innerHTML = '';
+      return;
+    }
+    this.tutorialHost.innerHTML = `
+      <div class="tutorial-tip-card hud-interactive">
+        <div class="tutorial-tip-head">
+          <span>${cfg.icon} <strong>${escapeHtml(cfg.title)}</strong></span>
+          <span class="tutorial-tip-badge">Hướng dẫn</span>
+        </div>
+        <div class="tutorial-tip-body">${escapeHtml(cfg.body)}</div>
+        <div class="tutorial-tip-actions">
+          <button class="btn btn-sm btn-outline" id="btn-tip-disable" type="button">Tắt hướng dẫn</button>
+          <button class="btn btn-sm btn-primary" id="btn-tip-ok" type="button">Đã hiểu</button>
+        </div>
+      </div>
+    `;
+    this.tutorialHost.querySelector('#btn-tip-ok')?.addEventListener('click', () => {
+      this.callbacks.onDismissTutorialTip(tipId);
+      this.renderTutorialTip(null);
+    });
+    this.tutorialHost.querySelector('#btn-tip-disable')?.addEventListener('click', () => {
+      this.callbacks.onSetTutorialDisabled(true);
+      this.renderTutorialTip(null);
+    });
   }
 
   setNewlyUnlockedChapterId(chapterId: CampaignChapterId | null): void {
@@ -754,7 +1223,10 @@ export class HudOverlay {
               <h1 class="modal-title" style="text-align:left;margin:0;">🏙️ Trùm Phố Sài Gòn</h1>
               <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">${this.setupMode === 'campaign' ? 'Chinh phục 4 chương chiến dịch với luật riêng & hội thoại' : 'Chọn nhân vật tự do cho từng ghế • 1 người chơi đấu 3 AI (hoặc tùy chỉnh)'}</p>
             </div>
-            <button class="btn btn-outline btn-sm" id="btn-setup-open-saves" type="button">💾 Lưu / Tải &amp; Nhập file</button>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button class="btn btn-outline btn-sm" id="btn-setup-open-achievements" type="button">🏆 Thành tích &amp; Quân cờ</button>
+              <button class="btn btn-outline btn-sm" id="btn-setup-open-saves" type="button">💾 Lưu / Tải &amp; Nhập file</button>
+            </div>
           </div>
 
           ${modeTabsHtml}
@@ -845,6 +1317,11 @@ export class HudOverlay {
       }
     });
 
+    this.modalHost.querySelector('#btn-setup-open-achievements')?.addEventListener('click', () => {
+      this.captureSetupFormDraft();
+      this.openAchievementsModal(true);
+    });
+
     this.modalHost.querySelector('#btn-setup-open-saves')?.addEventListener('click', () => {
       this.captureSetupFormDraft();
       this.openSaveModal(true);
@@ -903,15 +1380,19 @@ export class HudOverlay {
       skipAnimations?: boolean;
       onSaveModalClosed?: () => void;
       reopenTradeWithFeedback?: { offer: TradeOffer; feedback: TradeFeedbackState | null } | null;
+      matchTracking?: MatchTrackingState | null;
+      tutorialTipId?: TutorialTipId | null;
     },
   ): void {
     const decisionPlayerId = getDecisionPlayerId(state);
     const configs = options.playerConfigs ?? [];
     const speechMap = options.aiSpeech ?? {};
+    this.lastPlayerConfigs = configs;
     this.lastSpeechMap = speechMap;
     this.lastSpeedMultiplier = options.speedMultiplier ?? 1;
     this.lastSkipAnimations = Boolean(options.skipAnimations);
     this.onSaveModalClosed = options.onSaveModalClosed ?? null;
+    this.lastMatchTracking = options.matchTracking ?? null;
     const isAiTurn = decisionPlayerId !== null && Boolean(configs[decisionPlayerId]?.isAi);
     this.lastRenderContext = { state, decisionPlayerId, busy: options.busy, isAiTurn };
 
@@ -953,6 +1434,7 @@ export class HudOverlay {
     this.renderActionBar(state, decisionPlayerId, options.busy || isAiTurn, options.errorMessage, isAiTurn);
     this.renderCardToast(options.activeCardToastId);
     this.renderTileDrawer(state, decisionPlayerId, options.selectedTileIndex, options.busy || isAiTurn);
+    this.renderTutorialTip(options.tutorialTipId ?? null);
     if (!this.setupOpen && !this.pendingIntroPayload) {
       this.renderPhaseModals(state, decisionPlayerId, options.busy, isAiTurn);
     }
@@ -1094,6 +1576,7 @@ export class HudOverlay {
           <span class="meta-pill" style="background:#f1f5f9;color:#334155;border-color:#cbd5e1;">Lượt ${state.turn}</span>
         </div>
         <div class="side-header-actions">
+          <button class="btn btn-sm btn-outline" id="btn-open-achievements" type="button" title="Thành tích & Quân cờ">🏆</button>
           <button class="btn btn-sm btn-outline" id="btn-open-save" type="button">💾 Lưu / Tải</button>
           <button class="btn btn-sm" id="btn-new-game" type="button">Ván mới</button>
         </div>
@@ -1114,6 +1597,7 @@ export class HudOverlay {
             )
             .join('')}
           <button class="speed-btn speed-skip ${this.lastSkipAnimations ? 'active' : ''}" id="btn-toggle-skip" type="button" title="Bỏ qua hoạt ảnh xúc xắc và quân cờ">⏭</button>
+          <button class="speed-btn ${isSoundMuted() ? '' : 'active'}" id="btn-toggle-mute" type="button" title="Bật/tắt âm thanh">${isSoundMuted() ? '🔇' : '🔊'}</button>
         </div>
       </div>
     `;
@@ -1128,6 +1612,9 @@ export class HudOverlay {
       this.renderPlayerCard(state, 2, decisionPlayerId, configs[2], speechMap[2]) +
       this.renderPlayerCard(state, 3, decisionPlayerId, configs[3], speechMap[3]);
 
+    this.leftPlayersHost.querySelector('#btn-open-achievements')?.addEventListener('click', () => {
+      this.openAchievementsModal(false);
+    });
     this.leftPlayersHost.querySelector('#btn-open-save')?.addEventListener('click', () => {
       this.openSaveModal(false);
     });
@@ -1144,6 +1631,13 @@ export class HudOverlay {
     });
     this.rightPlayersHost.querySelector('#btn-toggle-skip')?.addEventListener('click', () => {
       this.callbacks.onSkipAnimationsChange(!this.lastSkipAnimations);
+    });
+    this.rightPlayersHost.querySelector('#btn-toggle-mute')?.addEventListener('click', () => {
+      setSoundMuted(!isSoundMuted());
+      if (this.lastRenderContext) {
+        const ctx = this.lastRenderContext;
+        this.renderSideColumns(ctx.state, ctx.decisionPlayerId, this.lastPlayerConfigs, this.lastSpeechMap);
+      }
     });
 
     this.root.querySelectorAll<HTMLElement>('[data-prop-tile]').forEach((el) => {
@@ -2117,6 +2611,13 @@ export class HudOverlay {
     busy: boolean,
     isAiTurn: boolean,
   ): void {
+    if (this.achievementsModalOpen) {
+      if (this.modalRenderSignature === 'achievements_modal' && this.modalHost.innerHTML !== '') return;
+      this.modalRenderSignature = 'achievements_modal';
+      this.renderAchievementsModal();
+      return;
+    }
+
     if (this.saveModalOpen) {
       if (this.modalRenderSignature === 'save_modal' && this.modalHost.innerHTML !== '') return;
       this.modalRenderSignature = 'save_modal';

@@ -1,7 +1,7 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Đang thực hiện **Giai đoạn 6**: đã hoàn tất **Đợt 6A** và **Đợt 6B** (dữ liệu, luật, giao diện, lưu tiến trình Chiến dịch, đã sửa 4 mục sau chơi thử — **đã duyệt, commit & push**). Chưa làm Đợt 6C.
+Đang thực hiện **Giai đoạn 6**: đã hoàn tất & duyệt **Đợt 6A**, **Đợt 6B** (commit `9ad92bc`). Đã hoàn tất **Đợt 6C** (thành tích, đế quân cờ mở khóa, thống kê cơ bản, hướng dẫn người mới — **chờ duyệt, chưa commit**).
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
@@ -195,3 +195,19 @@
   - Thêm `docs/shots/` vào `.gitignore`.
   - Bổ sung test thống nhất `getDisplayNetWorth` + file lưu + bảng tài sản + dấu chấm `endReason` trong `tests/campaign.test.ts`.
   - Kiểm tra: `npm run test:run` đạt **`20/20` file (`117/117` test, exit 0)**; `npm run build` đạt (`0` lỗi).
+- **Đã hoàn tất Đợt 6C — Thành tích, Đế quân cờ mở khóa, Thống kê cơ bản & Hướng dẫn người mới (chờ duyệt, chưa commit):**
+  - Ghi tài liệu thiết kế đã duyệt vào `docs/6C.md`.
+  - Thêm `src/data/achievements.ts` (20 thành tích gồm 6 gốc đã duyệt + 12 từ bảng + 2 ẩn mới = 4 ẩn `"???"`; 4 đế quân cờ `motorbike`/`banh_mi`/`canoe`/`gold_tower` mở theo C1–C4; 5 thẻ hướng dẫn người mới), xuất qua `src/data/index.ts`.
+  - Thêm `src/core/achievements.ts` (thuần TypeScript, chống ăn gian: chỉ tính ván đúng 1 người chơi + ≥1 AI, không tính file nhập ngoài, không cộng dồn khi tải lại ô lưu nhờ `matchId` + `countedMatchIds` + `matchContributions` lấy `Math.max` theo ván; không có XP/cấp độ), xuất qua `src/core/index.ts`.
+  - Cập nhật `src/core/save.ts` (lưu/khôi phục `matchTracking` tương thích ngược v1) và `src/ui/storage.ts` (`tpsg_player_progress`, `version: 1`, tự hồi phục khi hỏng, đồng bộ mở khóa từ `tpsg_campaign_progress`).
+  - Cập nhật `src/game/BoardScene.ts` (vẽ 4 đế quân cờ dưới chân dung tròn, luôn thấy rõ mặt nhân vật), `src/game/controller.ts`, `src/ui/hud.ts`, `src/ui/styles.css` (nút `🏆 Thành tích & Quân cờ` ở Setup và `🏆` ở header trái, trang thành tích & thống kê & chọn đế quân cờ, popup mở khóa kiểu Steam, 5 thẻ hướng dẫn có nút `Đã hiểu` / `Tắt hướng dẫn`).
+  - Bổ sung `tests/achievements.test.ts` (9 test: đủ 20 thành tích/4 ẩn/6 gốc, 4 đế theo C1–C4, 5 thẻ hướng dẫn, chống ăn gian 1 người/AI/file nhập ngoài, tải lại ô lưu cùng `matchId` không cộng dồn, tự hồi phục dữ liệu hỏng).
+  - Kiểm tra: `npm run test:run` đạt **`21/21` file (`126/126` test, exit 0)**; `npx vitest run tests/achievements.test.ts` (`9/9` đạt sau khi sửa typo `step_adjust`); `npm run build` đạt (`0` lỗi).
+  - Chụp 2 ảnh thật `1920×1080` (0 lỗi console, tốc độ `4×` + bỏ qua hoạt ảnh) lưu tại `docs/shots/`: `6c-achievements-modal.png` (trang thành tích) và `6c-achievement-popup.png` (popup mở khóa `Chủ đất tập sự`).
+- **Đã làm lại giao diện thành tích kiểu Steam (dark) theo yêu cầu duyệt 6C (chờ duyệt, chưa commit):**
+  - Di chuyển `steam-achievement.mp3` vào `public/sounds/steam-achievement.mp3` và thêm vào `.gitignore`.
+  - Thêm `src/ui/audio.ts` phát `/sounds/steam-achievement.mp3` khi mở khóa thành tích, tự fallback sang tiếng ting Web Audio khi thiếu file/bị chặn, đồng bộ với nút tắt tiếng `🔊`/`🔇` (lưu `tpsg_sound_muted`).
+  - Làm lại cửa sổ thành tích (`src/ui/hud.ts`, `src/ui/styles.css`): nền xanh đen chữ sáng (không dùng logo/hình Steam), đầu trang `TRÙM PHỐ SÀI GÒN` + `x/20 đã mở (%)` + thanh tiến độ xanh, 2 tab (`Thành tích` / `Đế quân cờ & Thống kê`), lọc `Tất cả / Đã mở / Chưa mở`, ô tìm kiếm trực tiếp, danh sách 1 cột cuộn được tách `ĐÃ MỞ KHÓA` (ngày giờ bên phải, mới nhất lên trên, icon vuông `56px` viền vàng) và `CHƯA MỞ KHÓA` (icon xám), gom thành tích ẩn thành 1 dòng `Còn N thành tích ẩn`.
+  - Dời popup mở khóa sang **góc dưới trái** (`bottom: 24px; left: 24px`) trượt từ dưới lên, không che nút hành động bên phải.
+  - Kiểm tra: `npm run test:run` đạt **`21/21` file (`126/126` test, exit 0)**; `npm run build` đạt (`0` lỗi).
+  - Chụp lại 2 ảnh thật `1920×1080` (`0` lỗi console, tốc độ `4×` + bỏ qua hoạt ảnh) lưu tại `docs/shots/`: `6c-steam-modal.png` (`2/20 đã mở (10%)`, mới nhất lên trên) và `6c-steam-popup.png` (popup `Thương Gia Khéo Miệng` ở góc dưới trái). Chờ duyệt, chưa commit.

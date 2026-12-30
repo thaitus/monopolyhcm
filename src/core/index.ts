@@ -14,3 +14,4 @@ export * from './helpers';
 export * from './rules';
 export * from './campaign';
 export * from './save';
+export * from './achievements';

@@ -1,12 +1,18 @@
 import {
   CAMPAIGN_CHAPTER_IDS,
   type CampaignChapterId,
+  type TokenBaseId,
+  type TutorialTipId,
 } from '../data';
 import {
+  createDefaultPlayerProgress,
   parseGameSave,
+  parsePlayerProgress,
   serializeGameSave,
+  syncCampaignUnlocksIntoProgress,
   type GameSaveEnvelope,
   type ParseSaveResult,
+  type PlayerProgressState,
 } from '../core';
 
 export type SaveSlotId = 'auto' | 1 | 2 | 3;
@@ -297,4 +303,73 @@ export function markCampaignChapterCompleted(
   };
   writeCampaignProgress(updated, storage);
   return { progress: updated, newlyUnlockedChapterId };
+}
+
+const PLAYER_PROGRESS_KEY = 'tpsg_player_progress';
+
+export function readPlayerProgress(
+  storage: Storage | null = getDefaultStorage(),
+): PlayerProgressState {
+  if (!storage) return createDefaultPlayerProgress();
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(PLAYER_PROGRESS_KEY);
+  } catch {
+    return createDefaultPlayerProgress();
+  }
+  const parsed = parsePlayerProgress(raw);
+  const campaign = readCampaignProgress(storage);
+  return syncCampaignUnlocksIntoProgress(parsed, campaign.completedChapterIds).progress;
+}
+
+export function writePlayerProgress(
+  progress: PlayerProgressState,
+  storage: Storage | null = getDefaultStorage(),
+): { ok: true } | { ok: false; error: string } {
+  if (!storage) {
+    return { ok: false, error: 'Trình duyệt hiện tại không cho phép lưu tiến trình người chơi.' };
+  }
+  try {
+    storage.setItem(PLAYER_PROGRESS_KEY, JSON.stringify(progress));
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Không thể lưu tiến trình người chơi vào bộ nhớ trình duyệt.' };
+  }
+}
+
+export function setSelectedTokenBase(
+  baseId: TokenBaseId,
+  storage: Storage | null = getDefaultStorage(),
+): PlayerProgressState {
+  const current = readPlayerProgress(storage);
+  if (current.unlockedTokenBases.includes(baseId)) {
+    current.selectedTokenBase = baseId;
+    writePlayerProgress(current, storage);
+  }
+  return current;
+}
+
+export function dismissTutorialTip(
+  tipId: TutorialTipId,
+  storage: Storage | null = getDefaultStorage(),
+): PlayerProgressState {
+  const current = readPlayerProgress(storage);
+  if (!current.dismissedTutorialTips.includes(tipId)) {
+    current.dismissedTutorialTips.push(tipId);
+    writePlayerProgress(current, storage);
+  }
+  return current;
+}
+
+export function setTutorialDisabled(
+  disabled: boolean,
+  storage: Storage | null = getDefaultStorage(),
+): PlayerProgressState {
+  const current = readPlayerProgress(storage);
+  current.tutorialDisabled = disabled;
+  if (!disabled) {
+    current.dismissedTutorialTips = [];
+  }
+  writePlayerProgress(current, storage);
+  return current;
 }
