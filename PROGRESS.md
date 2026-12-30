@@ -1,7 +1,7 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Đang thực hiện **Giai đoạn 6**: đã hoàn tất mã nguồn, kiểm thử & chụp ảnh ván thật của **Đợt 6A (Lưu game có phiên bản & Chọn nhân vật tự do)** — đang chờ duyệt, chưa commit. Chưa làm Đợt 6B và 6C.
+Đang thực hiện **Giai đoạn 6**: đã hoàn tất **Đợt 6A** (chờ duyệt, chưa commit) và **Đợt 6B phần 1** (dữ liệu 4 chương chiến dịch, luật riêng, điều kiện thắng/thua, unit test & mô phỏng chỉnh mốc — chưa làm giao diện 6B phần 2). Chưa làm Đợt 6C.
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
@@ -31,7 +31,7 @@
 - **Quy tắc Giai đoạn 6 đã chốt (6A / 6B / 6C):**
   - Cả **4 nhân vật gốc** (`Minh`, `Cô Sáu`, `Chú Tư`, `Anh Bảy`) đều mở sẵn ngay từ đầu.
   - **File lưu (`6A`):** phải có số phiên bản (`version`, hiện là `v1`); gặp bản cũ, bản mới hơn hoặc file hỏng thì báo lỗi rõ ràng, **tuyệt đối không làm sập game**.
-  - **Cân bằng Chiến dịch (`6B`):** mốc tài sản và số vòng trong bảng thiết kế chỉ là tạm; ở `6B` sẽ mô phỏng **AI Thường đóng vai người chơi (`500 ván / chương`)** và chỉnh để tỉ lệ thắng đạt khoảng **C1 ~70%, C2 ~55%, C3 ~45%, C4 ~30%**, ghi rõ số vòng trung bình và ước tính số phút ở tốc độ `1×`.
+  - **Đổi mục tiêu Chiến dịch đã duyệt (2026-12-30 — Hướng 2, "Lần 0"):** giữ ngang vốn, giữ nguyên bật/tắt tính năng và điều kiện nhóm màu/bến/cao ốc/Hạng 1 đúng thiết kế; chốt mốc & số vòng theo số đo Lần 0 (`C1 3600/55`, `C2 4000/85`, `C3 5000/85`, `C4 5500/60`) và cập nhật ngưỡng test theo số đo nền. Sẽ xem lại cân bằng ở **Giai đoạn 7** sau khi chơi thật.
   - **Luật thua Chiến dịch (`6B`):** người chơi bị **phá sản**, hoặc **hết số vòng giới hạn mà chưa đạt mục tiêu**. AI chạm mốc mục tiêu trước thì **không** tính AI thắng theo mốc.
   - **Quân cờ mở khóa (`6C`):** vẫn phải thấy rõ **mặt nhân vật** (xe máy, ca nô, tháp vàng làm đế hoặc huy hiệu) để nhìn trên bàn cờ luôn nhận ra ai.
 
@@ -159,3 +159,13 @@
     - `npm run test:run`: **`18/18` file (`101/101` test) đạt, exit 0**.
     - `npm run build`: **đạt (`0` lỗi TypeScript)**.
     - Đã chơi thử & chụp ảnh ván thật ở `1920×1080` (`Cô Sáu` ở Ghế 1 đấu 3 AI sang Vòng 2, lưu Ô lưu 1, thử nhập file `v0` báo lỗi đỏ không sập, tải lại ván mượt, `0` lỗi console). Chờ duyệt trước khi commit.
+- **Đã hoàn tất Đợt 6B phần 1 — Dữ liệu, luật riêng, điều kiện thắng/thua & cân bằng Chiến dịch theo thiết kế đã duyệt (chưa làm giao diện):**
+  - Thêm `src/data/campaigns.ts` (`CAMPAIGN_CHAPTERS`, `CAMPAIGN_CHAPTER_IDS`, `CAMPAIGN_ESTIMATION`) và xuất qua `src/data/index.ts`.
+  - Thêm `src/core/campaign.ts` (`createCampaignState`, `calculateCampaignNetWorth`, `countOwnedFullGroups`, `getEffectivePassGoBonus`, `getCampaignBuildCostMultiplier`, `getCampaignTaxMultiplier`, `getEffectiveEventIntervalRounds`, `getCampaignRentMultiplier`, `meetsCampaignMilestone`, `checkAndSetCampaignEnd`) và tích hợp tối thiểu vào `src/core/{types,helpers,rent,skills,events,bankruptcy,rules,index}.ts` (mặc định `campaign: null`, không ảnh hưởng ván thường).
+  - Thêm `simulateCampaignChapter` vào `src/ai/simulator.ts` (AI Thường đóng vai người chơi, 500 ván/chương, đúng danh sách đối thủ & độ khó từng chương).
+  - Thêm `tests/campaign.test.ts` (9 test) và `tests/campaignSimulation.test.ts` (4 test × 500 ván, `0` lỗi).
+  - **Đổi mục tiêu đã duyệt (Hướng 2 — chốt mốc "Lần 0", giữ ngang vốn, sẽ xem lại ở Giai đoạn 7 sau khi chơi thật):**
+    - **C1 Khởi Nghiệp Ngoại Thành** (`3600 tr`, `55 vòng`, 2 AI Dễ, tắt cả 3, +đủ ≥1 nhóm màu): `319/500` (**63,8%**), PS `163`, HG `18`, TB `28,64` vòng (thắng `24,99`), ~`18,6` phút (1×).
+    - **C2 Thương Trường Chợ Lớn** (`4000 tr`, `85 vòng`, 2 Thường + 1 Dễ, chỉ Kỹ năng, +đủ N4 hoặc ≥3 Bến/Ga/SB): `192/500` (**38,4%**), PS `283`, HG `25`, TB `37,43` vòng (thắng `32,53`), ~`24,3` phút (1×).
+    - **C3 Dậy Sóng Bờ Sông** (`5000 tr`, `85 vòng`, 1 Khó + 2 Thường, Kỹ năng + Sự kiện 4 vòng, +≥1 Cao ốc): `153/500` (**30,6%**), PS `332`, HG `15`, TB `39,70` vòng (thắng `38,40`), ~`25,8` phút (1×).
+    - **C4 Đại Chiến Trung Tâm** (`5500 tr`, `60 vòng`, 3 AI Khó, đủ 3 + sẵn 1 thẻ mưu kế, loại hết hoặc Hạng 1 + ≥mốc ở hết vòng): `95/500` (**19,0%**), PS `342`, HG `63`, TB `39,43` vòng (thắng `47,37`), ~`25,6` phút (1×).

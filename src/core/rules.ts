@@ -1,5 +1,6 @@
 import {
   BOARD_TILES,
+  CAMPAIGN_CHAPTERS,
   CHARACTER_SKILLS,
   GAME_RULES,
   TACTIC_CARDS,
@@ -40,6 +41,11 @@ import {
   isPurchasableTile,
 } from './board';
 import {
+  checkAndSetCampaignEnd,
+  createCampaignState,
+  getEffectivePassGoBonus,
+} from './campaign';
+import {
   createInitialDecks,
   drawCardFromDeck,
   returnJailFreeCardToDiscard,
@@ -53,7 +59,7 @@ import {
   getPlayerById,
 } from './helpers';
 import { calculateRent, type RentCalculationOptions } from './rent';
-import { createRngState, rollDice } from './rng';
+import { createRngState, nextInt, rollDice } from './rng';
 import {
   applyAcceptTrade,
   applyProposeTrade,
@@ -114,6 +120,14 @@ export function createGame(options: CreateGameOptions): GameState {
     }
   }
 
+  const campaignCfg = options.campaignChapterId
+    ? CAMPAIGN_CHAPTERS[options.campaignChapterId]
+    : null;
+  const skillsEnabled = options.skillsEnabled ?? campaignCfg?.rules.skillsEnabled ?? false;
+  const eventsEnabled = options.eventsEnabled ?? campaignCfg?.rules.eventsEnabled ?? false;
+  const tacticsEnabled = options.tacticsEnabled ?? campaignCfg?.rules.tacticsEnabled ?? false;
+  const startingCash = campaignCfg?.rules.startingCash ?? GAME_RULES.startingCash;
+
   const state: GameState = {
     rng: deckInit.rng,
     round: 1,
@@ -126,7 +140,7 @@ export function createGame(options: CreateGameOptions): GameState {
     players: options.players.map((p, index) => ({
       id: index,
       name: p.name.trim() || `Người chơi ${index + 1}`,
-      cash: GAME_RULES.startingCash,
+      cash: startingCash,
       position: GAME_RULES.goTileIndex,
       inJail: false,
       jailTurns: 0,
@@ -134,7 +148,7 @@ export function createGame(options: CreateGameOptions): GameState {
       jailFreeCards: [],
       bankrupt: false,
       bankruptTo: null,
-      skillId: options.skillsEnabled ? (p.skillId ?? null) : null,
+      skillId: skillsEnabled ? (p.skillId ?? null) : null,
       skillCooldownReadyRound: 1,
       buyDiscountExpiresRound: null,
       activeBuyDiscount: null,
@@ -157,9 +171,9 @@ export function createGame(options: CreateGameOptions): GameState {
     pendingForcedJailMove: null,
     pendingTrade: null,
     lastDrawnCardId: null,
-    skillsEnabled: Boolean(options.skillsEnabled),
-    eventsEnabled: Boolean(options.eventsEnabled),
-    tacticsEnabled: Boolean(options.tacticsEnabled),
+    skillsEnabled,
+    eventsEnabled,
+    tacticsEnabled,
     activeCityEvent: null,
     upcomingCityEvent: null,
     lastCityEventId: null,
@@ -167,14 +181,30 @@ export function createGame(options: CreateGameOptions): GameState {
     pendingRentDecision: null,
     pendingTacticOffer: null,
     pendingLandingAfterTactic: null,
+    campaign: campaignCfg
+      ? createCampaignState(campaignCfg.id, options.campaignHumanPlayerId ?? 0)
+      : null,
     winnerId: null,
     log: [],
   };
 
+  if (tacticsEnabled && campaignCfg && (campaignCfg.rules.startingTacticCards ?? 0) > 0) {
+    const count = Math.min(TACTIC_RULES.maxCards, campaignCfg.rules.startingTacticCards ?? 0);
+    for (const player of state.players) {
+      for (let i = 0; i < count; i += 1) {
+        const pick = nextInt(state.rng, 0, TACTIC_CARD_IDS.length - 1);
+        state.rng = pick.rng;
+        player.tacticCards.push(TACTIC_CARD_IDS[pick.value]);
+      }
+    }
+  }
+
   addLog(
     state,
     'system',
-    `Ván đấu Trùm Phố Sài Gòn bắt đầu với ${state.players.length} người chơi.`,
+    campaignCfg
+      ? `Bắt đầu ${campaignCfg.title} — ${campaignCfg.specialRuleName}: ${campaignCfg.specialRuleDescription}`
+      : `Ván đấu Trùm Phố Sài Gòn bắt đầu với ${state.players.length} người chơi.`,
   );
 
   return state;
@@ -197,12 +227,13 @@ function sendPlayerToJail(state: GameState, playerId: number, reason: string): v
 
 function awardPassGoBonus(state: GameState, playerId: number): void {
   const player = getPlayerById(state, playerId)!;
-  player.cash += GAME_RULES.passGoBonus;
+  const bonus = getEffectivePassGoBonus(state);
+  player.cash += bonus;
   addLog(
     state,
     'move',
-    `${player.name} qua Xuất phát, nhận ${GAME_RULES.passGoBonus} triệu.`,
-    { actorId: playerId, tileIndex: GAME_RULES.goTileIndex, amount: GAME_RULES.passGoBonus },
+    `${player.name} qua Xuất phát, nhận ${bonus} triệu.`,
+    { actorId: playerId, tileIndex: GAME_RULES.goTileIndex, amount: bonus },
   );
   if (state.skillsEnabled && player.skillId === 'player_main') {
     const cfg = CHARACTER_SKILLS.player_main;
@@ -1275,6 +1306,10 @@ export function applyAction(
   // Nếu người chơi đang giữ lượt đã qua Xuất phát và vừa về pha post_roll -> hỏi chọn thẻ mưu kế
   if (action.type !== 'pick_tactic_card') {
     maybeEnterTacticChoicePhase(state);
+  }
+
+  if (state.campaign && state.phase !== 'game_over') {
+    checkAndSetCampaignEnd(state);
   }
 
   return { ok: true, state };

@@ -7,6 +7,7 @@ import {
   type CityEventId,
   type PropertyGroupId,
 } from '../data';
+import { getEffectiveEventIntervalRounds } from './campaign';
 import { roundMoney } from './money';
 import { nextInt } from './rng';
 import type { ActiveCityEventState, GameState, UpcomingCityEventState } from './types';
@@ -85,8 +86,8 @@ export function getUpcomingCityEventInfo(state: GameState): ResolvedCityEventInf
   };
 }
 
-export function getNextEventAnnouncementRound(currentRound: number): number {
-  const interval = EVENT_RULES.intervalRounds;
+export function getNextEventAnnouncementRound(currentRound: number, intervalOverride?: number): number {
+  const interval = intervalOverride ?? EVENT_RULES.intervalRounds;
   const ahead = EVENT_RULES.warningRoundsAhead;
   for (let r = Math.max(1, currentRound); r < currentRound + interval + 2; r += 1) {
     if ((r + ahead) % interval === 0) return r;
@@ -191,11 +192,12 @@ export function updateCityEventsForNewRound(state: GameState): void {
     );
   }
 
-  // 3. Báo trước 1 vòng trước các mốc bội số của 5 (Vòng 4 báo Vòng 5, Vòng 9 báo Vòng 10, ...)
+  // 3. Báo trước 1 vòng trước các mốc định kỳ (mặc định 5 vòng; C3 chiến dịch là 4 vòng)
+  const intervalRounds = getEffectiveEventIntervalRounds(state);
   if (
     !state.activeCityEvent &&
     !state.upcomingCityEvent &&
-    (state.round + EVENT_RULES.warningRoundsAhead) % EVENT_RULES.intervalRounds === 0
+    (state.round + EVENT_RULES.warningRoundsAhead) % intervalRounds === 0
   ) {
     const pool =
       CITY_EVENT_IDS.length > 1 && state.lastCityEventId

@@ -1,4 +1,11 @@
-import type { CharacterSkillId, CityEventId, DeckType, PropertyGroupId, TacticCardId } from '../data';
+import type {
+  CampaignChapterId,
+  CharacterSkillId,
+  CityEventId,
+  DeckType,
+  PropertyGroupId,
+  TacticCardId,
+} from '../data';
 import type { RngState } from './rng';
 
 export type TurnPhase =
@@ -181,6 +188,17 @@ export interface GameLogEntry {
   message: string;
 }
 
+export type CampaignOutcome = 'ongoing' | 'win' | 'lose_bankrupt' | 'lose_timeout';
+
+export interface CampaignGameState {
+  chapterId: CampaignChapterId;
+  humanPlayerId: number;
+  targetNetWorth: number;
+  maxRounds: number;
+  outcome: CampaignOutcome;
+  endReason: string | null;
+}
+
 export interface GameState {
   rng: RngState;
   round: number;
@@ -213,6 +231,7 @@ export interface GameState {
   pendingRentDecision: PendingRentDecisionState | null;
   pendingTacticOffer: PendingTacticOfferState | null;
   pendingLandingAfterTactic: PendingLandingAfterTacticState | null;
+  campaign?: CampaignGameState | null;
   winnerId: number | null;
   log: GameLogEntry[];
 }
@@ -258,4 +277,6 @@ export interface CreateGameOptions {
   skillsEnabled?: boolean;
   eventsEnabled?: boolean;
   tacticsEnabled?: boolean;
+  campaignChapterId?: CampaignChapterId | null;
+  campaignHumanPlayerId?: number;
 }

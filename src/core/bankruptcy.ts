@@ -1,6 +1,7 @@
 import { BOARD_TILES, GAME_RULES } from '../data';
 import { getSellBuildingRefund, isPropertyTile, isPurchasableTile } from './board';
 import { startAuction } from './auction';
+import { checkAndSetCampaignEnd } from './campaign';
 import { returnJailFreeCardToDiscard } from './cards';
 import {
   addLog,
@@ -108,6 +109,9 @@ export function chargeMultiple(
 }
 
 export function checkAndSetGameOver(state: GameState): boolean {
+  if (state.campaign) {
+    return checkAndSetCampaignEnd(state);
+  }
   const alive = getAlivePlayers(state);
   if (alive.length <= 1) {
     state.winnerId = alive[0]?.id ?? null;

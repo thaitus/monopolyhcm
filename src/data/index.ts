@@ -49,3 +49,14 @@ export {
   type AiDifficultyConfig,
   type AiDialogueLine,
 } from './aiProfiles';
+export {
+  CAMPAIGN_CHAPTERS,
+  CAMPAIGN_CHAPTER_IDS,
+  CAMPAIGN_ESTIMATION,
+  type CampaignChapterId,
+  type CampaignChapterConfig,
+  type CampaignChapterSpecialRule,
+  type CampaignDialogueLine,
+  type CampaignOpponentConfig,
+  type CampaignWinRequirement,
+} from './campaigns';

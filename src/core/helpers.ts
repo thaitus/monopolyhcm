@@ -1,3 +1,4 @@
+import { checkAndSetCampaignEnd } from './campaign';
 import { updateCityEventsForNewRound } from './events';
 import type { GameLogEntry, GameLogType, GameState, PlayerState } from './types';
 
@@ -72,6 +73,7 @@ export function cloneState(state: GameState): GameState {
     pendingLandingAfterTactic: state.pendingLandingAfterTactic
       ? { ...state.pendingLandingAfterTactic }
       : null,
+    campaign: state.campaign ? { ...state.campaign } : null,
     log: state.log.slice(),
   };
 }
@@ -164,6 +166,9 @@ export function advanceTurnToNextAlivePlayer(state: GameState): void {
   } while (state.players[nextIndex].bankrupt);
 
   if (wrappedRound) {
+    if (state.campaign && checkAndSetCampaignEnd(state)) {
+      return;
+    }
     updateCityEventsForNewRound(state);
   }
 

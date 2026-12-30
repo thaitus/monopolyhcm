@@ -1,4 +1,5 @@
 import { BOARD_TILES, CHARACTER_SKILLS, GAME_RULES, SKILL_RULES } from '../data';
+import { getCampaignBuildCostMultiplier, getCampaignTaxMultiplier } from './campaign';
 import { getEventBuildCostMultiplier, getEventPurchaseDiscount } from './events';
 import { roundMoney } from './money';
 import type { GameState, PlayerState } from './types';
@@ -93,6 +94,7 @@ export function getEffectiveBuildCost(
   if (state.eventsEnabled) {
     cost *= getEventBuildCostMultiplier(state);
   }
+  cost *= getCampaignBuildCostMultiplier(state, tileIndex);
   if (state.skillsEnabled) {
     const player = state.players.find((p) => p.id === playerId);
     if (player?.skillId === 'anh_bay') {
@@ -126,12 +128,14 @@ export function getEffectiveTaxAmount(
   playerId: number,
   baseAmount: number,
 ): number {
-  if (!state.skillsEnabled) return baseAmount;
-  const player = state.players.find((p) => p.id === playerId);
-  if (player?.skillId === 'chu_tu') {
-    return roundMoney(baseAmount * (1 - CHARACTER_SKILLS.chu_tu.taxDiscountRate));
+  let amount = baseAmount * getCampaignTaxMultiplier(state);
+  if (state.skillsEnabled) {
+    const player = state.players.find((p) => p.id === playerId);
+    if (player?.skillId === 'chu_tu') {
+      amount *= 1 - CHARACTER_SKILLS.chu_tu.taxDiscountRate;
+    }
   }
-  return baseAmount;
+  return roundMoney(amount);
 }
 
 export function countOwnedStationsAndUtilities(state: GameState, playerId: number): number {

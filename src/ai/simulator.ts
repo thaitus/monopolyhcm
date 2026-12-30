@@ -2,10 +2,13 @@ import {
   AI_PERSONALITY_IDS,
   AI_PROFILES,
   AI_TUNING,
+  CAMPAIGN_CHAPTERS,
+  CAMPAIGN_ESTIMATION,
   CHARACTER_SKILLS,
   SKILL_CHARACTER_IDS,
   type AiDifficulty,
   type AiPersonalityId,
+  type CampaignChapterId,
   type CharacterSkillId,
 } from '../data';
 import {
@@ -576,6 +579,139 @@ export function simulateSkillBalance(options: SkillBalanceOptions = {}): SkillBa
     winsBySeat,
     tacticUses,
     eventCount,
+  };
+}
+
+export interface CampaignSimulationOptions {
+  chapterId: CampaignChapterId;
+  games?: number;
+  baseSeed?: number;
+  maxStepsPerGame?: number;
+  humanDifficulty?: AiDifficulty;
+}
+
+export interface CampaignSimulationResult {
+  chapterId: CampaignChapterId;
+  targetNetWorth: number;
+  maxRounds: number;
+  totalGames: number;
+  wins: number;
+  lossesBankrupt: number;
+  lossesTimeout: number;
+  errorGames: number;
+  winRate: number;
+  averageRounds: number;
+  averageRoundsWonOnly: number;
+  estimatedMinutesAt1x: number;
+}
+
+/**
+ * Mô phỏng chiến dịch với AI Thường đóng vai người chơi (mặc định 500 ván / chương).
+ * Xoay đều tính cách AI cho người chơi và độ khó của 3 đối thủ để kết quả khách quan.
+ */
+export function simulateCampaignChapter(
+  options: CampaignSimulationOptions,
+): CampaignSimulationResult {
+  const cfg = CAMPAIGN_CHAPTERS[options.chapterId];
+  const totalGames = options.games ?? 500;
+  const baseSeed = options.baseSeed ?? 20260600 + cfg.chapterNumber * 10000;
+  const maxStepsPerGame = options.maxStepsPerGame ?? AI_TUNING.simulationMaxStepsPerGame;
+  const humanDifficulty: AiDifficulty = options.humanDifficulty ?? 'normal';
+
+  let wins = 0;
+  let lossesBankrupt = 0;
+  let lossesTimeout = 0;
+  let errorGames = 0;
+  let sumRoundsAll = 0;
+  let sumRoundsWon = 0;
+
+  for (let gameIdx = 0; gameIdx < totalGames; gameIdx += 1) {
+    const humanPersonality = AI_PERSONALITY_IDS[gameIdx % AI_PERSONALITY_IDS.length];
+
+    const agents: AiAgentConfig[] = [
+      { personality: humanPersonality, difficulty: humanDifficulty },
+      ...cfg.opponents.map((op) => ({
+        personality: op.personality,
+        difficulty: op.difficulty,
+      })),
+    ];
+
+    let state = createGame({
+      seed: baseSeed + gameIdx * 109,
+      campaignChapterId: options.chapterId,
+      campaignHumanPlayerId: 0,
+      players: [
+        { name: CHARACTER_SKILLS.player_main.characterName, skillId: 'player_main' },
+        ...cfg.opponents.map((op) => ({
+          name: CHARACTER_SKILLS[op.skillId].characterName,
+          skillId: op.skillId,
+        })),
+      ],
+    });
+
+    const memories: (AiTurnMemory | undefined)[] = agents.map(() => undefined);
+    let aiRng = createRngState(baseSeed + 666666 + gameIdx * 151);
+    let steps = 0;
+    let gameErrored = false;
+
+    while (state.phase !== 'game_over' && steps < maxStepsPerGame) {
+      const decisionId = getDecisionPlayerId(state);
+      if (decisionId === null) {
+        gameErrored = true;
+        break;
+      }
+
+      const decision = chooseAiAction(
+        state,
+        decisionId,
+        agents[decisionId],
+        aiRng,
+        memories[decisionId],
+      );
+      aiRng = decision.rng;
+      memories[decisionId] = decision.memory;
+
+      const applied = applyAction(state, decisionId, decision.action);
+      if (!applied.ok) {
+        gameErrored = true;
+        break;
+      }
+      state = applied.state;
+      steps += 1;
+    }
+
+    const roundsPlayed = Math.min(state.round, cfg.maxRounds);
+    sumRoundsAll += roundsPlayed;
+
+    if (gameErrored || steps >= maxStepsPerGame || state.phase !== 'game_over') {
+      errorGames += 1;
+    } else if (state.campaign?.outcome === 'win') {
+      wins += 1;
+      sumRoundsWon += roundsPlayed;
+    } else if (state.campaign?.outcome === 'lose_bankrupt') {
+      lossesBankrupt += 1;
+    } else if (state.campaign?.outcome === 'lose_timeout') {
+      lossesTimeout += 1;
+    } else {
+      errorGames += 1;
+    }
+  }
+
+  const averageRounds = totalGames > 0 ? sumRoundsAll / totalGames : 0;
+
+  return {
+    chapterId: options.chapterId,
+    targetNetWorth: cfg.targetNetWorth,
+    maxRounds: cfg.maxRounds,
+    totalGames,
+    wins,
+    lossesBankrupt,
+    lossesTimeout,
+    errorGames,
+    winRate: totalGames > 0 ? wins / totalGames : 0,
+    averageRounds,
+    averageRoundsWonOnly: wins > 0 ? sumRoundsWon / wins : 0,
+    estimatedMinutesAt1x: averageRounds * CAMPAIGN_ESTIMATION.minutesPerRoundAt1x,
   };
 }
 
