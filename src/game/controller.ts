@@ -38,6 +38,7 @@ import {
 import { BoardScene } from './BoardScene';
 import { STAGE_HEIGHT, STAGE_WIDTH, computeStageFit } from './layout';
 import { shouldAutoCloseCardOnTurnChange } from '../ui/dialogModels';
+import { readThemeTokens } from '../ui/theme';
 import {
   deleteSaveSlot,
   dismissTutorialTip,
@@ -157,12 +158,14 @@ export class GameController {
       },
     });
 
+    const theme = readThemeTokens();
     this.game = new Phaser.Game({
       type: Phaser.AUTO,
       parent: this.phaserRoot,
       width: STAGE_WIDTH,
       height: STAGE_HEIGHT,
-      backgroundColor: '#DCEEF8',
+      backgroundColor: theme.bgSkyTop,
+      transparent: true,
       antialias: true,
       scale: {
         mode: Phaser.Scale.NONE,

@@ -1,6 +1,5 @@
 import Phaser from 'phaser';
 import {
-  BOARD_PALETTE,
   BOARD_TILES,
   DEFAULT_CHARACTERS,
   PROPERTY_GROUPS,
@@ -9,8 +8,10 @@ import {
   type TokenBaseId,
 } from '../data';
 import { getDecisionPlayerId, type GameState } from '../core';
+import { iconDataUri, type IconName } from '../assets/icons';
 import { getCharacterTokenSrc } from '../assets/portraits';
 import { buildSaigonSkylineSvg, svgToDataUri } from '../assets/svgs';
+import { cssHexToNumber, readThemeTokens, type ThemeTokens } from '../ui/theme';
 import { createAnimationGuard } from './animationGuard';
 import {
   BASE_TOKEN_DIAMETER,
@@ -59,10 +60,23 @@ interface RainDrop {
 }
 
 const TOKEN_TEXTURE_PREFIX = 'token_char_';
+const ICON_TEXTURE_PREFIX = 'tile_icon_';
 const SKYLINE_TEXTURE_KEY = 'saigon_skyline_svg';
-const FONT_TITLE = '"Baloo 2", "Be Vietnam Pro", system-ui, sans-serif';
-const FONT_BODY = '"Be Vietnam Pro", system-ui, -apple-system, sans-serif';
 const TEXT_RESOLUTION = 2;
+const BOARD_ICON_NAMES: readonly IconName[] = [
+  'flag',
+  'traffic',
+  'tree',
+  'cone',
+  'chance',
+  'fate',
+  'money_wing',
+  'train',
+  'plane',
+  'bus',
+  'bolt',
+  'droplet',
+];
 
 const DICE_PIP_LAYOUT: Record<number, ReadonlyArray<[number, number]>> = {
   1: [[0, 0]],
@@ -144,40 +158,40 @@ function shortTileLabel(tile: TileConfig): string {
   }
 }
 
-function getTileBgColor(tile: TileConfig): number {
-  let hex: string = BOARD_PALETTE.tileBg;
+function getTileBgColor(tile: TileConfig, theme: ThemeTokens): number {
+  let hex: string = theme.surfacePaper;
   switch (tile.kind) {
     case 'go':
-      hex = BOARD_PALETTE.goBg;
+      hex = theme.tileGoBg;
       break;
     case 'jail':
-      hex = BOARD_PALETTE.jailBg;
+      hex = theme.tileJailBg;
       break;
     case 'parking':
-      hex = BOARD_PALETTE.parkingBg;
+      hex = theme.tileParkingBg;
       break;
     case 'go_to_jail':
-      hex = BOARD_PALETTE.goToJailBg;
+      hex = theme.tileGoToJailBg;
       break;
     case 'chance':
-      hex = BOARD_PALETTE.chanceBg;
+      hex = theme.tileChanceBg;
       break;
     case 'fate':
-      hex = BOARD_PALETTE.fateBg;
+      hex = theme.tileFateBg;
       break;
     case 'tax':
-      hex = BOARD_PALETTE.taxBg;
+      hex = theme.tileTaxBg;
       break;
     case 'station':
-      hex = BOARD_PALETTE.stationBg;
+      hex = theme.tileStationBg;
       break;
     case 'utility':
-      hex = BOARD_PALETTE.utilityBg;
+      hex = theme.tileUtilityBg;
       break;
     default:
-      hex = BOARD_PALETTE.tileBg;
+      hex = theme.surfacePaper;
   }
-  return Phaser.Display.Color.HexStringToColor(hex).color;
+  return cssHexToNumber(hex, 0xfff9ec);
 }
 
 function getTilePriceLabel(tile: TileConfig): string {
@@ -193,30 +207,30 @@ function getTilePriceLabel(tile: TileConfig): string {
   return '';
 }
 
-function getTileIconEmoji(tile: TileConfig): string {
+function getTileIconName(tile: TileConfig): IconName | null {
   switch (tile.kind) {
     case 'go':
-      return '🏁';
+      return 'flag';
     case 'jail':
-      return '🚦';
+      return 'traffic';
     case 'parking':
-      return '🌳';
+      return 'tree';
     case 'go_to_jail':
-      return '🚧';
+      return 'cone';
     case 'chance':
-      return '❓';
+      return 'chance';
     case 'fate':
-      return '🎴';
+      return 'fate';
     case 'tax':
-      return '💸';
+      return 'money_wing';
     case 'station':
-      if (tile.index === 25) return '🚆';
-      if (tile.index === 35) return '✈️';
-      return '🚌';
+      if (tile.index === 25) return 'train';
+      if (tile.index === 35) return 'plane';
+      return 'bus';
     case 'utility':
-      return tile.index === 12 ? '⚡' : '💧';
+      return tile.index === 12 ? 'bolt' : 'droplet';
     default:
-      return '';
+      return null;
   }
 }
 
@@ -250,6 +264,8 @@ export class BoardScene extends Phaser.Scene {
   private animatingTokens = false;
   private speedMultiplier: 1 | 2 | 4 = 1;
   private skipAnimations = false;
+  private theme: ThemeTokens = readThemeTokens();
+  private pendingIcons: Array<{ x: number; y: number; size: number; icon: IconName; depth: number }> = [];
 
   constructor(callbacks: BoardSceneCallbacks) {
     super({ key: 'BoardScene' });
@@ -257,6 +273,8 @@ export class BoardScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.theme = readThemeTokens();
+    this.pendingIcons = [];
     this.drawBackdrop();
     this.initAmbientEffects();
     this.drawBoardStatic();
@@ -272,6 +290,7 @@ export class BoardScene extends Phaser.Scene {
     this.loadSvgTextures().then(() => {
       this.texturesReady = true;
       this.addSkylineArtwork();
+      this.flushPendingIcons();
       this.rebuildTokens();
       if (this.lastState) {
         this.syncStateImmediate(this.lastState);
@@ -406,7 +425,7 @@ export class BoardScene extends Phaser.Scene {
 
   private drawBackdrop(): void {
     const bg = this.add.graphics();
-    bg.fillStyle(Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.skyTop).color, 1);
+    bg.fillStyle(cssHexToNumber(this.theme.bgSkyTop, 0xd5eaf6), 0);
     bg.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
     bg.fillStyle(0xb6daf0, 0.38);
@@ -493,9 +512,9 @@ export class BoardScene extends Phaser.Scene {
     const g = this.add.graphics();
     g.setDepth(2);
 
-    const frameColor = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.boardFrame).color;
-    const innerBgColor = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.boardInnerBg).color;
-    const borderColor = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.tileBorder).color;
+    const frameColor = cssHexToNumber(this.theme.inkOutline, 0x2b211e);
+    const innerBgColor = cssHexToNumber(this.theme.surfaceBoardInner, 0xf4eedb);
+    const borderColor = cssHexToNumber(this.theme.lineSoft, 0xd9cbb3);
     const ft = BOARD_FRAME_THICKNESS;
 
     // Bóng đổ bàn cờ
@@ -529,7 +548,7 @@ export class BoardScene extends Phaser.Scene {
     // Vẽ từng ô trong 40 ô
     for (const tile of BOARD_TILES) {
       const rect = TILE_RECTS[tile.index];
-      g.fillStyle(getTileBgColor(tile), 1);
+      g.fillStyle(getTileBgColor(tile, this.theme), 1);
       g.fillRect(rect.x, rect.y, rect.w, rect.h);
 
       if (tile.index === 10) {
@@ -570,7 +589,7 @@ export class BoardScene extends Phaser.Scene {
 
     this.add
       .text(cx, BOARD_INNER_RECT.y + 49, 'TRÙM PHỐ SÀI GÒN', {
-        fontFamily: FONT_TITLE,
+        fontFamily: this.theme.fontTitle,
         fontSize: '34px',
         fontStyle: 'bold',
         color: '#2B2D42',
@@ -582,7 +601,7 @@ export class BoardScene extends Phaser.Scene {
 
     this.add
       .text(cx, BOARD_INNER_RECT.y + 84, 'CỜ TỈ PHÚ TP. HỒ CHÍ MINH', {
-        fontFamily: FONT_BODY,
+        fontFamily: this.theme.fontBody,
         fontSize: '14px',
         fontStyle: 'bold',
         color: '#0284C7',
@@ -617,7 +636,7 @@ export class BoardScene extends Phaser.Scene {
         cardCenterY,
         'Thẻ vừa rút sẽ hiện tại đây',
         {
-          fontFamily: FONT_BODY,
+          fontFamily: this.theme.fontBody,
           fontSize: '14px',
           fontStyle: 'bold',
           color: '#64748B',
@@ -631,8 +650,8 @@ export class BoardScene extends Phaser.Scene {
 
   private drawJailSubZones(g: Phaser.GameObjects.Graphics): void {
     const { jailedRect, visitingLeftStrip, visitingBottomStrip } = getJailZoneRects();
-    const visitBg = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.jailVisitBg).color;
-    const cellBg = Phaser.Display.Color.HexStringToColor(BOARD_PALETTE.jailCellBg).color;
+    const visitBg = cssHexToNumber(this.theme.tileJailVisitBg, 0xefe5d1);
+    const cellBg = cssHexToNumber(this.theme.tileJailCellBg, 0xfbe0dc);
 
     g.fillStyle(visitBg, 1);
     g.fillRect(visitingLeftStrip.x, visitingLeftStrip.y, visitingLeftStrip.w, visitingLeftStrip.h);
@@ -660,7 +679,7 @@ export class BoardScene extends Phaser.Scene {
 
     this.add
       .text(jailedRect.x + jailedRect.w / 2, jailedRect.y + 15, 'KẸT XE', {
-        fontFamily: FONT_TITLE,
+        fontFamily: this.theme.fontTitle,
         fontSize: '14px',
         fontStyle: 'bold',
         color: '#DC2626',
@@ -676,7 +695,7 @@ export class BoardScene extends Phaser.Scene {
         visitingBottomStrip.y + 25,
         'ĐI NGANG',
         {
-          fontFamily: FONT_BODY,
+          fontFamily: this.theme.fontBody,
           fontSize: '13.5px',
           fontStyle: 'bold',
           color: '#475569',
@@ -687,15 +706,13 @@ export class BoardScene extends Phaser.Scene {
       .setResolution(TEXT_RESOLUTION)
       .setDepth(3);
 
-    this.add
-      .text(visitingLeftStrip.x + visitingLeftStrip.w / 2, visitingLeftStrip.y + 18, '🚦', {
-        fontFamily: FONT_BODY,
-        fontSize: '18px',
-        padding: { top: 2, bottom: 2 },
-      })
-      .setOrigin(0.5)
-      .setResolution(TEXT_RESOLUTION)
-      .setDepth(3);
+    this.pendingIcons.push({
+      x: visitingLeftStrip.x + visitingLeftStrip.w / 2,
+      y: visitingLeftStrip.y + 18,
+      size: 18,
+      icon: 'traffic',
+      depth: 3,
+    });
   }
 
   private drawDeckStack(
@@ -719,19 +736,17 @@ export class BoardScene extends Phaser.Scene {
     g.lineStyle(1.5, borderColor, 0.35);
     g.strokeRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, h - 16, 10);
 
-    this.add
-      .text(cx, cy - 16, label === 'CƠ HỘI' ? '❓' : '🎴', {
-        fontFamily: FONT_BODY,
-        fontSize: '34px',
-        padding: { top: 4, bottom: 4 },
-      })
-      .setOrigin(0.5)
-      .setResolution(TEXT_RESOLUTION)
-      .setDepth(4);
+    this.pendingIcons.push({
+      x: cx,
+      y: cy - 16,
+      size: 36,
+      icon: label === 'CƠ HỘI' ? 'chance' : 'fate',
+      depth: 4,
+    });
 
     this.add
       .text(cx, cy + 28, label, {
-        fontFamily: FONT_TITLE,
+        fontFamily: this.theme.fontTitle,
         fontSize: '18px',
         fontStyle: 'bold',
         color: label === 'CƠ HỘI' ? '#B45309' : '#6D28D9',
@@ -750,7 +765,7 @@ export class BoardScene extends Phaser.Scene {
     const zones = getTileZones(tile.index);
     const label = shortTileLabel(tile);
     const price = getTilePriceLabel(tile);
-    const emoji = getTileIconEmoji(tile);
+    const iconName = getTileIconName(tile);
 
     // Chữ luôn nằm ngang, tối đa 2 dòng, cỡ tối thiểu 14px ở 1920×1080,
     // nằm gọn trong labelRect / priceRect để 4 quân cờ không bao giờ che.
@@ -781,7 +796,7 @@ export class BoardScene extends Phaser.Scene {
             zones.labelRect.y + zones.labelRect.h / 2 + 1,
             'XUẤT PHÁT',
             {
-              fontFamily: FONT_TITLE,
+              fontFamily: this.theme.fontTitle,
               fontSize: '15px',
               fontStyle: 'bold',
               color: '#FFFFFF',
@@ -799,7 +814,7 @@ export class BoardScene extends Phaser.Scene {
               zones.priceRect.y + zones.priceRect.h / 2,
               price,
               {
-                fontFamily: FONT_BODY,
+                fontFamily: this.theme.fontBody,
                 fontSize: '14px',
                 fontStyle: 'bold',
                 color: '#16A34A',
@@ -814,20 +829,18 @@ export class BoardScene extends Phaser.Scene {
       }
 
       // Góc #20 (Công viên Tao Đàn) và #30 (Vào Trạm kẹt xe)
-      if (emoji) {
-        this.add
-          .text(rect.centerX, zones.labelRect.y + 13, emoji, {
-            fontFamily: FONT_BODY,
-            fontSize: '21px',
-            padding: { top: 2, bottom: 2 },
-          })
-          .setOrigin(0.5)
-          .setResolution(TEXT_RESOLUTION)
-          .setDepth(3);
+      if (iconName) {
+        this.pendingIcons.push({
+          x: rect.centerX,
+          y: zones.labelRect.y + 14,
+          size: 22,
+          icon: iconName,
+          depth: 3,
+        });
       }
       this.add
         .text(rect.centerX, zones.labelRect.y + 44, label, {
-          fontFamily: FONT_BODY,
+          fontFamily: this.theme.fontBody,
           fontSize: '14px',
           fontStyle: 'bold',
           color: '#1E293B',
@@ -846,23 +859,21 @@ export class BoardScene extends Phaser.Scene {
       const lr = zones.labelRect;
       const isProperty = tile.kind === 'property';
 
-      if (emoji && !isProperty) {
-        this.add
-          .text(rect.centerX, lr.y + 10, emoji, {
-            fontFamily: FONT_BODY,
-            fontSize: '15px',
-            padding: { top: 2, bottom: 2 },
-          })
-          .setOrigin(0.5)
-          .setResolution(TEXT_RESOLUTION)
-          .setDepth(3);
+      if (iconName && !isProperty) {
+        this.pendingIcons.push({
+          x: rect.centerX,
+          y: lr.y + 11,
+          size: 16,
+          icon: iconName,
+          depth: 3,
+        });
       }
 
       const nameY = isProperty ? lr.y + lr.h / 2 : lr.y + 39;
 
       this.add
         .text(rect.centerX, nameY, label, {
-          fontFamily: FONT_BODY,
+          fontFamily: this.theme.fontBody,
           fontSize: '14px',
           fontStyle: 'bold',
           color: '#1E293B',
@@ -878,7 +889,7 @@ export class BoardScene extends Phaser.Scene {
       if (price && zones.priceRect) {
         this.add
           .text(rect.centerX, zones.priceRect.y + zones.priceRect.h / 2, price, {
-            fontFamily: FONT_BODY,
+            fontFamily: this.theme.fontBody,
             fontSize: '14px',
             fontStyle: 'bold',
             color: tile.kind === 'tax' ? '#DC2626' : '#64748B',
@@ -897,16 +908,14 @@ export class BoardScene extends Phaser.Scene {
     let textCenterX = lr.x + lr.w / 2;
     let textWrapW = lr.w;
 
-    if (emoji && !isProperty) {
-      this.add
-        .text(lr.x + 11, lr.y + lr.h / 2, emoji, {
-          fontFamily: FONT_BODY,
-          fontSize: '14px',
-          padding: { top: 2, bottom: 2 },
-        })
-        .setOrigin(0.5)
-        .setResolution(TEXT_RESOLUTION)
-        .setDepth(3);
+    if (iconName && !isProperty) {
+      this.pendingIcons.push({
+        x: lr.x + 11,
+        y: lr.y + lr.h / 2,
+        size: 15,
+        icon: iconName,
+        depth: 3,
+      });
       textCenterX = lr.x + 21 + (lr.w - 21) / 2;
       textWrapW = lr.w - 21;
     }
@@ -914,7 +923,7 @@ export class BoardScene extends Phaser.Scene {
     const hasTwoLines = label.includes('\n');
     this.add
       .text(textCenterX, lr.y + lr.h / 2 + (hasTwoLines ? 2 : 0), label, {
-        fontFamily: FONT_BODY,
+        fontFamily: this.theme.fontBody,
         fontSize: '14px',
         fontStyle: 'bold',
         color: '#1E293B',
@@ -934,7 +943,7 @@ export class BoardScene extends Phaser.Scene {
           zones.priceRect.y + zones.priceRect.h / 2,
           price,
           {
-            fontFamily: FONT_BODY,
+            fontFamily: this.theme.fontBody,
             fontSize: '14px',
             fontStyle: 'bold',
             color: tile.kind === 'tax' ? '#DC2626' : '#64748B',
@@ -962,7 +971,7 @@ export class BoardScene extends Phaser.Scene {
     // Dùng Be Vietnam Pro cho dòng "Bấm để đổ (Space)" để dấu chồng tiếng Việt ("ể", "ổ") rõ nét tuyệt đối
     this.diceBadgeText = this.add
       .text(cx, this.diceCenterY + 46, 'Sẵn sàng đổ xúc xắc', {
-        fontFamily: FONT_BODY,
+        fontFamily: this.theme.fontBody,
         fontSize: '16px',
         fontStyle: 'bold',
         color: '#0284C7',
@@ -1202,7 +1211,7 @@ export class BoardScene extends Phaser.Scene {
 
       const markText = this.add
         .text(marker.x + marker.w / 2, marker.y + marker.h / 2 + 0.5, ownerMark, {
-          fontFamily: FONT_BODY,
+          fontFamily: this.theme.fontBody,
           fontSize: '10px',
           fontStyle: 'bold',
           color: '#FFFFFF',
@@ -1225,7 +1234,7 @@ export class BoardScene extends Phaser.Scene {
 
         const tag = this.add
           .text(mortRect.x + mortRect.w / 2, mortRect.y + mortRect.h / 2 + 0.5, 'TC', {
-            fontFamily: FONT_BODY,
+            fontFamily: this.theme.fontBody,
             fontSize: '9px',
             fontStyle: 'bold',
             color: '#FEF08A',
@@ -1306,12 +1315,32 @@ export class BoardScene extends Phaser.Scene {
 
     tasks.push(this.loadImageTexture(SKYLINE_TEXTURE_KEY, svgToDataUri(buildSaigonSkylineSvg())));
 
+    for (const iconName of BOARD_ICON_NAMES) {
+      tasks.push(
+        this.loadImageTexture(
+          `${ICON_TEXTURE_PREFIX}${iconName}`,
+          iconDataUri(iconName, 48, this.theme.inkOutline),
+        ),
+      );
+    }
+
     for (const character of DEFAULT_CHARACTERS) {
       const key = `${TOKEN_TEXTURE_PREFIX}${character.id}`;
       tasks.push(this.loadImageTexture(key, getCharacterTokenSrc(character, 96)));
     }
 
     return Promise.all(tasks).then(() => undefined);
+  }
+
+  private flushPendingIcons(): void {
+    for (const item of this.pendingIcons) {
+      const key = `${ICON_TEXTURE_PREFIX}${item.icon}`;
+      if (!this.textures.exists(key)) continue;
+      const img = this.add.image(item.x, item.y, key);
+      img.setDisplaySize(item.size, item.size);
+      img.setDepth(item.depth);
+    }
+    this.pendingIcons = [];
   }
 
   private loadImageTexture(key: string, dataUri: string): Promise<void> {

@@ -6,6 +6,7 @@ import {
   buildBankruptcyPreview,
   buildTradePreview,
   shouldClearModalHost,
+  shouldHideTileDrawer,
 } from '../src/ui/dialogModels';
 
 function makeBaseState() {
@@ -176,5 +177,39 @@ describe('Phase 4 dialog view models', () => {
     expect(shouldClearModalHost('', true)).toBe(true);
     expect(shouldClearModalHost('auction:3', false)).toBe(true);
     expect(shouldClearModalHost('', false)).toBe(false);
+  });
+
+  it('hides tile drawer whenever a dialogue, setup, achievements, or blocking modal is open', () => {
+    expect(
+      shouldHideTileDrawer({
+        selectedTileIndex: 14,
+        phase: 'pre_roll',
+        hasBlockingOverlay: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldHideTileDrawer({
+        selectedTileIndex: 14,
+        phase: 'pre_roll',
+        hasBlockingOverlay: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldHideTileDrawer({
+        selectedTileIndex: null,
+        phase: 'pre_roll',
+        hasBlockingOverlay: false,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldHideTileDrawer({
+        selectedTileIndex: 14,
+        phase: 'auction',
+        hasBlockingOverlay: false,
+      }),
+    ).toBe(true);
   });
 });

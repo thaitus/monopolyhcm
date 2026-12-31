@@ -1,25 +1,116 @@
 :root {
+  /* ===== Hệ font Sài Gòn Comic Board ===== */
   --font-title: "Baloo 2", "Be Vietnam Pro", system-ui, sans-serif;
   --font-body: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
 
-  /* Bảng màu chuẩn docs/ART.md */
-  --bg-outer: #DCEEF8;
-  --bg-board: #F4FAF5;
-  --surface: #FFFFFF;
-  --border-main: #2B2D42;
-  --line-soft: #CBD5E1;
-  --ink: #1E293B;
-  --ink-soft: #64748B;
+  /* ===== Nền tổng thể (Ban ngày dịu) ===== */
+  --bg-sky-top: #D5EAF6;
+  --bg-sky-mid: #E7F2F7;
+  --bg-sky-bot: #F6EDDA;
+  --bg-outer-gradient: linear-gradient(180deg, var(--bg-sky-top) 0%, var(--bg-sky-mid) 52%, var(--bg-sky-bot) 100%);
 
-  --income: #16A34A;
-  --expense: #DC2626;
-  --turn: #F59E0B;
-  --primary: #0284C7;
-  --primary-hover: #0369A1;
+  /* ===== Bề mặt sáng (Giấy ấm nét mực) ===== */
+  --surface-paper: #FFF9EC;
+  --surface-well: #F6EBD4;
+  --surface-cream-btn: #EFE3CC;
+  --surface-mortgaged: #ECE5D8;
+  --surface-board-inner: #F4EEDB;
+  --ink-outline: #2B211E;
+  --header-espresso: #3A2C27;
+  --text-main: #2B211E;
+  --text-muted: #645850;
+  --line-soft: #D9CBB3;
 
-  --shadow: 0 8px 22px rgba(43, 45, 66, 0.12);
-  --radius-lg: 18px;
-  --radius-md: 12px;
+  /* ===== Nền 40 ô dùng chung với Phaser ===== */
+  --tile-go-bg: #DCF3E6;
+  --tile-jail-bg: #F6EBD4;
+  --tile-jail-cell-bg: #FBE0DC;
+  --tile-jail-visit-bg: #EFE5D1;
+  --tile-parking-bg: #E4F1F8;
+  --tile-go-to-jail-bg: #FCE8D5;
+  --tile-chance-bg: #FFF3C4;
+  --tile-fate-bg: #EDE5F8;
+  --tile-tax-bg: #FBE0DC;
+  --tile-station-bg: #F2ECE1;
+  --tile-utility-bg: #E4F1F8;
+
+  /* ===== Hộp Cúp Đêm Sài Gòn (Dành riêng cho Thành tích & Toast thành tích) ===== */
+  --dark-bg: #16202C;
+  --dark-card: #1F2D3D;
+  --dark-border: #334155;
+  --dark-accent: #F2A900;
+  --dark-text: #FFF9EC;
+
+  /* ===== Màu ngữ nghĩa & hành động ===== */
+  --cta-primary: #1B85C9;
+  --cta-primary-base: #115C8D;
+  --cta-confirm: #1F9D63;
+  --cta-confirm-base: #146B43;
+  --cta-warn: #F2A900;
+  --cta-warn-base: #B67D00;
+  --cta-warn-soft: #FFF3C4;
+  --cta-danger: #D94336;
+  --cta-danger-base: #A32A20;
+  --cta-skill: #7C3AED;
+  --cta-skill-base: #5B21B6;
+
+  /* ===== 8 nhóm màu ô đất ===== */
+  --group-n1: #9C6644;
+  --group-n2: #45A7D8;
+  --group-n3: #E3689F;
+  --group-n4: #EB8432;
+  --group-n5: #DC4C3E;
+  --group-n6: #E6AD1A;
+  --group-n7: #239B63;
+  --group-n8: #3354A6;
+
+  /* ===== 4 màu nhận diện nhân vật ===== */
+  --player-minh: #1B85C9;
+  --player-cosau: #D9468F;
+  --player-chutu: #1F9D63;
+  --player-anhbay: #E66D1F;
+
+  /* ===== Khung, viền, bóng đổ ===== */
+  --card-border-width: 2.5px;
+  --modal-border-width: 4px;
+  --radius-card: 16px;
+  --radius-modal: 24px;
+  --shadow-card: 0 5px 0 rgba(43, 33, 30, 0.2);
+  --shadow-modal: 0 12px 0 var(--ink-outline);
+
+  /* ===== Hệ nút bấm duy nhất (đế 3D) ===== */
+  --btn-border-width: 2.5px;
+  --btn-radius: 12px;
+  --btn-radius-lg: 14px;
+  --btn-depth: 4px;
+  --btn-depth-sm: 3px;
+  --btn-base: var(--ink-outline);
+
+  /* ===== Alias tương thích ngược cho CSS cũ ===== */
+  --bg-outer: var(--bg-sky-top);
+  --bg-board: var(--surface-board-inner);
+  --surface: var(--surface-paper);
+  --border-main: var(--ink-outline);
+  --ink: var(--text-main);
+  --ink-soft: var(--text-muted);
+  --income: var(--cta-confirm);
+  --expense: var(--cta-danger);
+  --turn: var(--cta-warn);
+  --primary: var(--cta-primary);
+  --primary-hover: var(--cta-primary-base);
+  --shadow: var(--shadow-card);
+  --radius-lg: var(--radius-card);
+  --radius-md: var(--btn-radius);
+}
+
+.sg-icon {
+  display: inline-block;
+  vertical-align: -0.18em;
+  flex-shrink: 0;
+}
+
+.sg-icon-lg {
+  vertical-align: -0.22em;
 }
 
 * {
@@ -33,7 +124,7 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-outer);
+  background: var(--bg-outer-gradient);
   font-family: var(--font-body);
   color: var(--ink);
   user-select: none;
@@ -44,7 +135,7 @@ body {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background: var(--bg-outer);
+  background: var(--bg-outer-gradient);
 }
 
 #stage {
@@ -53,7 +144,7 @@ body {
   height: 1080px;
   transform-origin: top left;
   overflow: hidden;
-  background: var(--bg-outer);
+  background: transparent;
 }
 
 #phaser-root {
@@ -476,12 +567,13 @@ body {
 
 .panel-heading {
   font-family: var(--font-title);
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 800;
-  color: var(--border-main);
-  margin-bottom: 8px;
-  padding-bottom: 6px;
-  border-bottom: 1.5px solid var(--line-soft);
+  color: var(--surface-paper);
+  background: var(--header-espresso);
+  margin: -12px -14px 8px;
+  padding: 8px 14px;
+  border-bottom: 2.5px solid var(--ink-outline);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -490,16 +582,16 @@ body {
 
 .panel-heading-hint {
   font-family: var(--font-body);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  color: var(--ink-soft);
+  color: rgba(255, 249, 236, 0.78);
 }
 
 .panel-heading-phase {
   font-family: var(--font-body);
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 700;
-  color: var(--primary);
+  color: var(--cta-warn);
 }
 
 .log-list {
@@ -576,8 +668,9 @@ body {
 }
 
 .btn-skill {
-  background: linear-gradient(135deg, #7c3aed, #6d28d9);
-  color: #ffffff;
+  --btn-bg: var(--cta-skill);
+  --btn-color: #ffffff;
+  --btn-base: var(--cta-skill-base);
 }
 
 .player-skill-strip {
@@ -650,9 +743,9 @@ body {
 }
 
 .btn-outline {
-  background: #f0f9ff;
-  color: var(--primary-hover);
-  border-color: var(--primary);
+  --btn-bg: var(--cta-warn-soft);
+  --btn-color: var(--ink-outline);
+  --btn-base: var(--cta-warn-base);
 }
 
 .action-subnote.phase-trade {
@@ -746,73 +839,91 @@ body {
   border-radius: 5px;
 }
 
-/* Nút bấm Baloo 2, viền #2B2D42 */
+/* ===== Hệ nút bấm duy nhất (Sài Gòn Comic Board — đế 3D) ===== */
 .btn {
+  --btn-bg: var(--surface-cream-btn);
+  --btn-color: var(--ink-outline);
+  --btn-base: #B9A88C;
   font-family: var(--font-title);
-  font-size: 17px;
-  font-weight: 700;
-  border: 2.5px solid var(--border-main);
-  border-radius: 13px;
+  font-size: 16.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  border: var(--btn-border-width) solid var(--ink-outline);
+  border-radius: var(--btn-radius);
   padding: 9px 18px;
   cursor: pointer;
-  color: var(--ink);
-  background: #f8fafc;
-  box-shadow: 0 3px 0 var(--border-main);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease;
+  color: var(--btn-color);
+  background: var(--btn-bg);
+  box-shadow: 0 var(--btn-depth) 0 var(--btn-base);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.12s ease;
 }
 
 .btn:hover:not(:disabled) {
   transform: translateY(-1px);
-  filter: brightness(1.03);
+  filter: brightness(1.04);
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--border-main);
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--btn-base);
 }
 
 .btn:disabled {
-  opacity: 0.48;
+  filter: saturate(0.42);
+  opacity: 0.62;
   cursor: not-allowed;
 }
 
 .btn-primary {
-  background: var(--primary);
-  color: #ffffff;
+  --btn-bg: var(--cta-primary);
+  --btn-color: #ffffff;
+  --btn-base: var(--cta-primary-base);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  filter: none;
+  filter: brightness(1.06);
 }
 
 .btn-success {
-  background: var(--income);
-  color: #ffffff;
+  --btn-bg: var(--cta-confirm);
+  --btn-color: #ffffff;
+  --btn-base: var(--cta-confirm-base);
 }
 
 .btn-warning {
-  background: var(--turn);
-  color: var(--ink);
+  --btn-bg: var(--cta-warn);
+  --btn-color: var(--ink-outline);
+  --btn-base: var(--cta-warn-base);
 }
 
 .btn-danger {
-  background: var(--expense);
-  color: #ffffff;
+  --btn-bg: var(--cta-danger);
+  --btn-color: #ffffff;
+  --btn-base: var(--cta-danger-base);
 }
 
 .btn-sm {
-  font-size: 14px;
+  font-size: 13.5px;
   padding: 5px 11px;
   border-width: 2px;
-  box-shadow: 0 2px 0 var(--border-main);
-  border-radius: 9px;
+  box-shadow: 0 var(--btn-depth-sm) 0 var(--btn-base);
+  border-radius: 10px;
+}
+
+.btn-sm:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--btn-base);
 }
 
 .btn-lg {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 800;
-  padding: 12px 22px;
+  padding: 11px 22px;
+  border-radius: var(--btn-radius-lg);
 }
 
 /* Bong bóng thoại AI dạng nổi nằm trọn trong khe trống 28px trên đỉnh thẻ (không đè tên hay thẻ khác!) */
@@ -868,21 +979,21 @@ body {
 .modal-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(43, 45, 66, 0.52);
+  background: rgba(24, 34, 46, 0.58);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 40;
-  backdrop-filter: blur(2px);
+  backdrop-filter: blur(4px);
 }
 
 .modal-card {
   width: 680px;
   max-width: 92%;
-  background: var(--surface);
-  border: 3.5px solid var(--border-main);
-  border-radius: 22px;
-  box-shadow: 0 22px 60px rgba(43, 45, 66, 0.32);
+  background: var(--surface-paper);
+  border: var(--modal-border-width) solid var(--ink-outline);
+  border-radius: var(--radius-modal);
+  box-shadow: var(--shadow-modal);
   padding: 24px 28px;
   display: flex;
   flex-direction: column;
@@ -1871,17 +1982,17 @@ body {
   gap: 12px;
 }
 
-/* Popover chi tiết ô đất */
+/* Popover chi tiết ô đất (giấy kem #FFF9EC đồng bộ bàn cờ sáng) */
 .tile-drawer {
   position: absolute;
   top: 175px;
   left: 50%;
   transform: translateX(-50%);
   width: 456px;
-  background: var(--surface);
-  border: 3.5px solid var(--border-main);
-  border-radius: 20px;
-  box-shadow: 0 20px 50px rgba(43, 45, 66, 0.28);
+  background: var(--surface-paper);
+  border: var(--modal-border-width) solid var(--ink-outline);
+  border-radius: var(--radius-modal);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
   z-index: 30;
 }
@@ -2051,30 +2162,46 @@ body {
 }
 
 .speed-btn {
+  --btn-bg: var(--surface-cream-btn);
+  --btn-color: var(--ink-outline);
+  --btn-base: #B9A88C;
   font-family: var(--font-title);
   font-size: 12.5px;
   font-weight: 800;
   padding: 3px 7px;
   border-radius: 8px;
-  border: 1.8px solid var(--border-main);
-  background: #f8fafc;
-  color: var(--ink);
+  border: 2px solid var(--ink-outline);
+  background: var(--btn-bg);
+  color: var(--btn-color);
+  box-shadow: 0 2px 0 var(--btn-base);
   cursor: pointer;
   line-height: 1.1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
 }
 
 .speed-btn:hover {
-  background: #e0f2fe;
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+.speed-btn:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 var(--btn-base);
 }
 
 .speed-btn.active {
-  background: var(--primary);
-  color: #ffffff;
+  --btn-bg: var(--cta-primary);
+  --btn-color: #ffffff;
+  --btn-base: var(--cta-primary-base);
 }
 
 .speed-skip.active {
-  background: #f59e0b;
-  color: var(--ink);
+  --btn-bg: var(--cta-warn);
+  --btn-color: var(--ink-outline);
+  --btn-base: var(--cta-warn-base);
 }
 
 /* Chip tên ngắn của ô đất trên thẻ người chơi (≤15 ô vẫn không cuộn dọc) */
@@ -3387,13 +3514,13 @@ body {
   max-height: 920px;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, #1b2838 0%, #121a24 100%);
-  color: #e2e8f0;
-  border: 2px solid #334e68;
-  border-radius: 14px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  background: linear-gradient(180deg, var(--dark-bg) 0%, #101720 100%);
+  color: var(--dark-text);
+  border: var(--modal-border-width) solid var(--ink-outline);
+  border-radius: var(--radius-modal);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
-  font-family: "Be Vietnam Pro", system-ui, sans-serif;
+  font-family: var(--font-body);
 }
 
 .steam-ach-header {
@@ -3420,11 +3547,11 @@ body {
 
 .steam-ach-title {
   margin: 2px 0 8px;
-  font-family: "Baloo 2", "Be Vietnam Pro", system-ui, sans-serif;
+  font-family: var(--font-title);
   font-size: 26px;
   font-weight: 800;
   line-height: 1.1;
-  color: #ffffff;
+  color: var(--dark-text);
 }
 
 .steam-ach-summary-row {
@@ -3476,25 +3603,39 @@ body {
 }
 
 .steam-btn {
-  background: #233344;
-  color: #e2e8f0;
-  border: 1px solid #3c5874;
-  border-radius: 8px;
-  padding: 7px 12px;
-  font-size: 12.5px;
-  font-weight: 600;
+  --btn-bg: #233344;
+  --btn-color: var(--dark-text);
+  --btn-base: #0E161F;
+  font-family: var(--font-title);
+  background: var(--btn-bg);
+  color: var(--btn-color);
+  border: 2px solid var(--dark-border);
+  border-radius: var(--btn-radius);
+  box-shadow: 0 var(--btn-depth-sm) 0 var(--btn-base);
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, border-color 0.12s ease;
 }
 
 .steam-btn:hover {
-  background: #2f455c;
-  border-color: #66c0f4;
+  transform: translateY(-1px);
+  border-color: var(--dark-accent);
+}
+
+.steam-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--btn-base);
 }
 
 .steam-btn-close {
-  background: #2b3c4e;
+  --btn-bg: #2B3C4E;
 }
 
 .steam-tabs {

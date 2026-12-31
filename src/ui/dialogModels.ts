@@ -586,6 +586,31 @@ export function shouldClearModalHost(signature: string, hasModalContent: boolean
   return signature !== '' || hasModalContent;
 }
 
+const HIDE_DRAWER_PHASES = new Set<GameState['phase']>([
+  'step_adjust',
+  'rent_decision',
+  'tactic_choice',
+  'auction',
+  'debt',
+  'trade_response',
+  'game_over',
+]);
+
+/**
+ * Quyết định có phải ẩn popup chi tiết ô đất khi có modal/hội thoại/setup/thành tích che phía trên.
+ */
+export function shouldHideTileDrawer(params: {
+  selectedTileIndex: number | null;
+  phase: GameState['phase'];
+  hasBlockingOverlay: boolean;
+}): boolean {
+  return (
+    params.selectedTileIndex === null ||
+    params.hasBlockingOverlay ||
+    HIDE_DRAWER_PHASES.has(params.phase)
+  );
+}
+
 const SHORT_TILE_NAMES: Record<number, string> = {
   1: 'Củ Chi',
   3: 'Nhà Bè',

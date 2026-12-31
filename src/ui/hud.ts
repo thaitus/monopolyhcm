@@ -77,6 +77,7 @@ import {
 } from '../core';
 import { getCharacterPortraitSrc } from '../assets/portraits';
 import { CARD_SLOT_RECT } from '../game/layout';
+import { iconForSymbol, svgIcon } from '../assets/icons';
 import { isSoundMuted, playAchievementSound, setSoundMuted } from './audio';
 import {
   getNextCampaignChapterId,
@@ -93,6 +94,7 @@ import {
   getShortTileName,
   getTileAccentColor,
   shouldClearModalHost,
+  shouldHideTileDrawer,
 } from './dialogModels';
 
 export interface TradeFeedbackState {
@@ -314,7 +316,7 @@ export class HudOverlay {
         <div class="side-players-slot" id="hud-left-players"></div>
         <div class="log-panel hud-interactive">
           <div class="panel-heading">
-            <span>📜 Nhật ký Sài Gòn</span>
+            <span>${svgIcon('scroll', 15)} Nhật ký Sài Gòn</span>
             <span class="panel-heading-hint">Thu xanh • Chi đỏ</span>
           </div>
           <div class="log-list" id="hud-log"></div>
@@ -325,7 +327,7 @@ export class HudOverlay {
         <div class="side-players-slot" id="hud-right-players"></div>
         <div class="action-panel hud-interactive">
           <div class="panel-heading">
-            <span>🎮 Bảng hành động</span>
+            <span>${svgIcon('gamepad', 15)} Bảng hành động</span>
             <span id="hud-phase-label" class="panel-heading-phase"></span>
           </div>
           <div class="action-status" id="hud-action-status"></div>
@@ -375,6 +377,7 @@ export class HudOverlay {
   openAchievementsModal(fromSetup: boolean): void {
     this.achievementsModalOpen = true;
     this.achievementsModalFromSetup = fromSetup;
+    this.drawerHost.innerHTML = '';
     this.modalRenderSignature = 'achievements_modal';
     this.renderAchievementsModal();
   }
@@ -429,7 +432,7 @@ export class HudOverlay {
     return `
       <div class="steam-ach-row ${unlocked ? 'unlocked' : 'locked'}">
         <div class="steam-ach-icon ${unlocked ? 'unlocked' : 'locked'}" style="background:${bg};">
-          <span>${ach.icon}</span>
+          <span>${iconForSymbol(ach.icon, 26)}</span>
         </div>
         <div class="steam-ach-info">
           <div class="steam-ach-name">${escapeHtml(ach.name)}${ach.hidden && unlocked ? ' <span class="steam-ach-tag">Ẩn</span>' : ''}</div>
@@ -548,7 +551,7 @@ export class HudOverlay {
     const bg = this.getAchievementIconBg(id);
     this.achievementPopupHost.innerHTML = `
       <button class="achievement-popup hud-interactive" id="btn-ach-popup" type="button">
-        <div class="achievement-popup-icon" style="background:${bg};"><span>${cfg.icon}</span></div>
+        <div class="achievement-popup-icon" style="background:${bg};"><span>${iconForSymbol(cfg.icon, 24)}</span></div>
         <div class="achievement-popup-body">
           <div class="achievement-popup-kicker">MỞ KHÓA THÀNH TÍCH</div>
           <div class="achievement-popup-title">${escapeHtml(cfg.name)}</div>
@@ -616,7 +619,7 @@ export class HudOverlay {
         <button class="steam-token-card ${equipped ? 'equipped' : ''} ${unlocked ? '' : 'locked'}" data-token-base="${base.id}" type="button" ${unlocked ? '' : 'disabled'}>
           ${this.renderTokenBasePreviewSvg(base.id, samplePortrait)}
           <div class="steam-token-name">${escapeHtml(base.name)}</div>
-          <div class="steam-token-meta">${equipped ? '✓ Đang dùng' : unlocked ? 'Bấm để chọn' : `🔒 ${escapeHtml(base.unlockLabel)}`}</div>
+          <div class="steam-token-meta">${equipped ? `${svgIcon('check', 15)} Đang dùng` : unlocked ? 'Bấm để chọn' : `${svgIcon('lock', 15)} ${escapeHtml(base.unlockLabel)}`}</div>
         </button>
       `;
     }).join('');
@@ -656,7 +659,7 @@ export class HudOverlay {
             <div class="steam-ach-name">Thẻ hướng dẫn trong ván đấu</div>
             <div class="steam-ach-desc">Hiển thị 5 thẻ mẹo ngắn khi gặp tình huống mới lần đầu.</div>
           </div>
-          <button class="steam-btn" id="btn-toggle-tutorial" type="button">${progress.tutorialDisabled ? '💡 Bật lại hướng dẫn' : '🙈 Tắt hướng dẫn'}</button>
+          <button class="steam-btn" id="btn-toggle-tutorial" type="button">${progress.tutorialDisabled ? `${svgIcon('bulb', 15)} Bật lại hướng dẫn` : `${svgIcon('eye_off', 15)} Tắt hướng dẫn`}</button>
         </div>
       </div>
     `;
@@ -675,14 +678,14 @@ export class HudOverlay {
               <div class="steam-ach-note">Chỉ tính ván có đúng 1 người chơi đấu AI • Không tính file nhập ngoài</div>
             </div>
             <div class="steam-ach-header-actions">
-              <button class="steam-btn" id="btn-ach-mute" type="button" title="Bật/tắt âm thanh">${muted ? '🔇 Đã tắt tiếng' : '🔊 Âm thanh'}</button>
+              <button class="steam-btn" id="btn-ach-mute" type="button" title="Bật/tắt âm thanh">${muted ? `${svgIcon('sound_off', 15)} Đã tắt tiếng` : `${svgIcon('sound_on', 15)} Âm thanh`}</button>
               <button class="steam-btn steam-btn-close" id="btn-close-achievements" type="button">Đóng</button>
             </div>
           </div>
 
           <div class="steam-tabs">
-            <button class="steam-tab ${this.achievementsActiveTab === 'achievements' ? 'active' : ''}" data-ach-tab="achievements" type="button">🏆 Thành tích (${unlockedCount}/${totalCount})</button>
-            <button class="steam-tab ${this.achievementsActiveTab === 'cosmetics' ? 'active' : ''}" data-ach-tab="cosmetics" type="button">♟️ Đế quân cờ &amp; Thống kê</button>
+            <button class="steam-tab ${this.achievementsActiveTab === 'achievements' ? 'active' : ''}" data-ach-tab="achievements" type="button">${svgIcon('trophy', 15)} Thành tích (${unlockedCount}/${totalCount})</button>
+            <button class="steam-tab ${this.achievementsActiveTab === 'cosmetics' ? 'active' : ''}" data-ach-tab="cosmetics" type="button">${svgIcon('pawn', 15)} Đế quân cờ &amp; Thống kê</button>
           </div>
 
           <div class="steam-ach-body">
@@ -773,7 +776,7 @@ export class HudOverlay {
     this.tutorialHost.innerHTML = `
       <div class="tutorial-tip-card hud-interactive">
         <div class="tutorial-tip-head">
-          <span>${cfg.icon} <strong>${escapeHtml(cfg.title)}</strong></span>
+          <span>${iconForSymbol(cfg.icon, 16)} <strong>${escapeHtml(cfg.title)}</strong></span>
           <span class="tutorial-tip-badge">Hướng dẫn</span>
         </div>
         <div class="tutorial-tip-body">${escapeHtml(cfg.body)}</div>
@@ -825,6 +828,7 @@ export class HudOverlay {
     const isLast = idx >= lines.length - 1;
     const portrait = this.getSpeakerPortraitByName(currentLine.speaker);
 
+    this.drawerHost.innerHTML = '';
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
         <div class="modal-card wide campaign-dialogue-card">
@@ -849,7 +853,7 @@ export class HudOverlay {
           </div>
 
           <div class="campaign-dialogue-goal">
-            🎯 <strong>Mục tiêu:</strong> ${escapeHtml(cfg.winConditionSummary)}
+            ${svgIcon('target', 15)} <strong>Mục tiêu:</strong> ${escapeHtml(cfg.winConditionSummary)}
             <span class="campaign-goal-meta">(${formatMoney(cfg.targetNetWorth)} • Tối đa ${cfg.maxRounds} vòng)</span>
           </div>
 
@@ -858,7 +862,7 @@ export class HudOverlay {
             <button class="btn" id="btn-intro-skip" type="button">Bỏ qua &amp; vào ván</button>
             ${
               isLast
-                ? '<button class="btn btn-success btn-lg" id="btn-intro-start" type="button">▶️ Bắt đầu ván đấu!</button>'
+                ? `<button class="btn btn-success btn-lg" id="btn-intro-start" type="button">${svgIcon('play', 15)} Bắt đầu ván đấu!</button>`
                 : '<button class="btn btn-primary btn-lg" id="btn-intro-next" type="button">Tiếp theo →</button>'
             }
           </div>
@@ -956,6 +960,7 @@ export class HudOverlay {
     this.tradeModalOpen = false;
     this.tradeDraft = null;
     this.bankruptcyConfirmOpen = false;
+    this.drawerHost.innerHTML = '';
     this.modalRenderSignature = 'setup';
     this.setupSeed = Math.floor(100000 + Math.random() * 899999);
     const progress = this.callbacks.onGetCampaignProgress();
@@ -1030,7 +1035,7 @@ export class HudOverlay {
               <div class="setup-resume-sub">${nameLabel} • Tiền mặt: ${formatMoney(sum.humanCash)} • Tài sản: ${formatMoney(sum.humanNetWorth)}</div>
             </div>
           </div>
-          <button class="btn btn-primary" id="btn-resume-autosave" type="button">▶️ Tiếp tục chơi</button>
+          <button class="btn btn-primary" id="btn-resume-autosave" type="button">${svgIcon('play', 15)} Tiếp tục chơi</button>
         </div>
       `;
     }
@@ -1038,10 +1043,10 @@ export class HudOverlay {
     const modeTabsHtml = `
       <div class="setup-mode-tabs" role="tablist">
         <button class="setup-mode-tab ${this.setupMode === 'free' ? 'active' : ''}" id="tab-mode-free" type="button" role="tab">
-          🎲 Chơi tự do
+          ${svgIcon('dice', 15)} Chơi tự do
         </button>
         <button class="setup-mode-tab ${this.setupMode === 'campaign' ? 'active' : ''}" id="tab-mode-campaign" type="button" role="tab">
-          🏆 Chiến dịch (${progress.completedChapterIds.length}/${CAMPAIGN_CHAPTER_IDS.length} hoàn thành)
+          ${svgIcon('trophy', 15)} Chiến dịch (${progress.completedChapterIds.length}/${CAMPAIGN_CHAPTER_IDS.length} hoàn thành)
         </button>
       </div>
     `;
@@ -1058,7 +1063,7 @@ export class HudOverlay {
         1,
         Math.round(selectedCfg.maxRounds * CAMPAIGN_ESTIMATION.minutesPerRoundAt1x),
       );
-      startButtonText = `▶️ BẮT ĐẦU CHƯƠNG ${selectedCfg.chapterNumber}`;
+      startButtonText = `${svgIcon('play', 15)} BẮT ĐẦU CHƯƠNG ${selectedCfg.chapterNumber}`;
 
       const chapterCardsHtml = CAMPAIGN_CHAPTER_IDS.map((cid) => {
         const cfg = CAMPAIGN_CHAPTERS[cid];
@@ -1066,10 +1071,10 @@ export class HudOverlay {
         const completed = completedSet.has(cid);
         const active = cid === this.setupSelectedChapterId;
         const statusBadge = completed
-          ? '<span class="camp-status status-done">✅ Đã thắng</span>'
+          ? `<span class="camp-status status-done">${svgIcon('check_circle', 15)} Đã thắng</span>`
           : unlocked
-            ? '<span class="camp-status status-open">🔓 Đã mở</span>'
-            : '<span class="camp-status status-lock">🔒 Khóa</span>';
+            ? `<span class="camp-status status-open">${svgIcon('unlock', 15)} Đã mở</span>`
+            : `<span class="camp-status status-lock">${svgIcon('lock', 15)} Khóa</span>`;
         return `
           <button
             class="camp-chapter-card ${active ? 'selected' : ''} ${!unlocked ? 'locked' : ''}"
@@ -1112,18 +1117,18 @@ export class HudOverlay {
               <p class="camp-detail-story">${escapeHtml(selectedCfg.storySummary)}</p>
             </div>
             <div class="camp-detail-stats">
-              <span class="camp-stat-pill">💰 Mục tiêu: ${formatMoney(selectedCfg.targetNetWorth)}</span>
-              <span class="camp-stat-pill">⏳ Giới hạn: ${selectedCfg.maxRounds} vòng (~${estMinutes} phút 1×)</span>
+              <span class="camp-stat-pill">${svgIcon('money_bag', 15)} Mục tiêu: ${formatMoney(selectedCfg.targetNetWorth)}</span>
+              <span class="camp-stat-pill">${svgIcon('hourglass', 15)} Giới hạn: ${selectedCfg.maxRounds} vòng (~${estMinutes} phút 1×)</span>
             </div>
           </div>
 
           <div class="camp-info-grid">
             <div class="camp-info-box">
-              <div class="camp-info-label">📜 Luật riêng: ${escapeHtml(selectedCfg.specialRuleName)}</div>
+              <div class="camp-info-label">${svgIcon('scroll', 15)} Luật riêng: ${escapeHtml(selectedCfg.specialRuleName)}</div>
               <div class="camp-info-desc">${escapeHtml(selectedCfg.specialRuleDescription)}</div>
             </div>
             <div class="camp-info-box">
-              <div class="camp-info-label">🎯 Điều kiện thắng</div>
+              <div class="camp-info-label">${svgIcon('target', 15)} Điều kiện thắng</div>
               <div class="camp-info-desc">${escapeHtml(selectedCfg.winConditionSummary)}</div>
             </div>
           </div>
@@ -1201,15 +1206,15 @@ export class HudOverlay {
         <div class="setup-row setup-toggles-row">
           <label class="setup-toggle-label" for="setup-skills-toggle">
             <input id="setup-skills-toggle" type="checkbox" ${this.setupSkillsEnabled ? 'checked' : ''} />
-            <span>⚡ Kỹ năng nhân vật</span>
+            <span>${svgIcon('bolt', 15)} Kỹ năng nhân vật</span>
           </label>
           <label class="setup-toggle-label" for="setup-events-toggle">
             <input id="setup-events-toggle" type="checkbox" ${this.setupEventsEnabled ? 'checked' : ''} />
-            <span>🌆 Sự kiện thành phố</span>
+            <span>${svgIcon('building', 15)} Sự kiện thành phố</span>
           </label>
           <label class="setup-toggle-label" for="setup-tactics-toggle">
             <input id="setup-tactics-toggle" type="checkbox" ${this.setupTacticsEnabled ? 'checked' : ''} />
-            <span>🃏 Thẻ mưu kế</span>
+            <span>${svgIcon('card', 15)} Thẻ mưu kế</span>
           </label>
         </div>
       `;
@@ -1220,12 +1225,12 @@ export class HudOverlay {
         <div class="modal-card xl setup-modal-card">
           <div class="setup-modal-head">
             <div>
-              <h1 class="modal-title" style="text-align:left;margin:0;">🏙️ Trùm Phố Sài Gòn</h1>
+              <h1 class="modal-title" style="text-align:left;margin:0;">${svgIcon('building', 15)} Trùm Phố Sài Gòn</h1>
               <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">${this.setupMode === 'campaign' ? 'Chinh phục 4 chương chiến dịch với luật riêng & hội thoại' : 'Chọn nhân vật tự do cho từng ghế • 1 người chơi đấu 3 AI (hoặc tùy chỉnh)'}</p>
             </div>
             <div style="display:flex;gap:8px;align-items:center;">
-              <button class="btn btn-outline btn-sm" id="btn-setup-open-achievements" type="button">🏆 Thành tích &amp; Quân cờ</button>
-              <button class="btn btn-outline btn-sm" id="btn-setup-open-saves" type="button">💾 Lưu / Tải &amp; Nhập file</button>
+              <button class="btn btn-outline btn-sm" id="btn-setup-open-achievements" type="button">${svgIcon('trophy', 15)} Thành tích &amp; Quân cờ</button>
+              <button class="btn btn-outline btn-sm" id="btn-setup-open-saves" type="button">${svgIcon('save', 15)} Lưu / Tải &amp; Nhập file</button>
             </div>
           </div>
 
@@ -1234,7 +1239,7 @@ export class HudOverlay {
           ${bodyHtml}
 
           <details class="setup-advanced" id="setup-advanced-details" ${this.setupAdvancedOpen ? 'open' : ''}>
-            <summary>⚙️ Tùy chọn nâng cao (Mã ngẫu nhiên Seed)</summary>
+            <summary>${svgIcon('settings', 15)} Tùy chọn nâng cao (Mã ngẫu nhiên Seed)</summary>
             <div class="setup-advanced-body">
               <span>Mã ngẫu nhiên (Seed):</span>
               <div style="display:flex; gap:8px; align-items:center;">
@@ -1490,7 +1495,7 @@ export class HudOverlay {
         <div class="camp-obj-progress-wrap">
           <div class="camp-obj-progress-text">
             <span>Tài sản: <strong class="${netWorthMet ? 'text-income' : ''}">${formatMoney(netWorth)}</strong> / ${formatMoney(campaign.targetNetWorth)}</span>
-            <span class="camp-obj-subgoal ${subGoalMet ? 'is-met' : ''}">${subGoalMet ? '✅' : '🎯'} ${escapeHtml(subGoalText)}</span>
+            <span class="camp-obj-subgoal ${subGoalMet ? 'is-met' : ''}">${subGoalMet ? `${svgIcon('check_circle', 15)}` : `${svgIcon('target', 15)}`} ${escapeHtml(subGoalText)}</span>
           </div>
           <div class="camp-obj-bar-track">
             <div class="camp-obj-bar-fill ${netWorthMet ? 'is-met' : ''}" style="width:${pct}%;"></div>
@@ -1512,7 +1517,7 @@ export class HudOverlay {
     if (active) {
       this.eventHost.innerHTML = `
         <div class="event-banner event-active hud-interactive" title="${escapeHtml(active.description)}">
-          <div class="event-banner-icon">${active.icon}</div>
+          <div class="event-banner-icon">${iconForSymbol(active.icon, 24)}</div>
           <div class="event-banner-body">
             <div class="event-banner-title">
               <span class="event-badge-live">ĐANG DIỄN RA</span>
@@ -1532,7 +1537,7 @@ export class HudOverlay {
     if (upcoming) {
       this.eventHost.innerHTML = `
         <div class="event-banner event-upcoming hud-interactive" title="${escapeHtml(upcoming.description)}">
-          <div class="event-banner-icon">${upcoming.icon}</div>
+          <div class="event-banner-icon">${iconForSymbol(upcoming.icon, 24)}</div>
           <div class="event-banner-body">
             <div class="event-banner-title">
               <span class="event-badge-warn">BÁO TRƯỚC</span>
@@ -1552,7 +1557,7 @@ export class HudOverlay {
     const nextWarnRound = getNextEventAnnouncementRound(state.round);
     this.eventHost.innerHTML = `
       <div class="event-banner event-quiet hud-interactive">
-        <div class="event-banner-icon">🏙️</div>
+        <div class="event-banner-icon">${svgIcon('building', 15)}</div>
         <div class="event-banner-body">
           <div class="event-banner-title">
             <strong>Sự kiện thành phố</strong>
@@ -1576,8 +1581,8 @@ export class HudOverlay {
           <span class="meta-pill" style="background:#f1f5f9;color:#334155;border-color:#cbd5e1;">Lượt ${state.turn}</span>
         </div>
         <div class="side-header-actions">
-          <button class="btn btn-sm btn-outline" id="btn-open-achievements" type="button" title="Thành tích & Quân cờ">🏆</button>
-          <button class="btn btn-sm btn-outline" id="btn-open-save" type="button">💾 Lưu / Tải</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-achievements" type="button" title="Thành tích & Quân cờ">${svgIcon('trophy', 15)}</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-save" type="button">${svgIcon('save', 15)} Lưu / Tải</button>
           <button class="btn btn-sm" id="btn-new-game" type="button">Ván mới</button>
         </div>
       </div>
@@ -1586,8 +1591,8 @@ export class HudOverlay {
     const rightHeader = `
       <div class="side-header hud-interactive">
         <div class="game-meta-row">
-          <span class="bank-pill">🏠 ${state.bank.houses}/${GAME_RULES.bankHouses}</span>
-          <span class="bank-pill bank-pill-hotel">🏢 ${state.bank.hotels}/${GAME_RULES.bankHotels}</span>
+          <span class="bank-pill">${svgIcon('house', 15)} ${state.bank.houses}/${GAME_RULES.bankHouses}</span>
+          <span class="bank-pill bank-pill-hotel">${svgIcon('hotel', 15)} ${state.bank.hotels}/${GAME_RULES.bankHotels}</span>
         </div>
         <div class="speed-controls">
           ${([1, 2, 4] as const)
@@ -1596,8 +1601,8 @@ export class HudOverlay {
                 `<button class="speed-btn ${this.lastSpeedMultiplier === s && !this.lastSkipAnimations ? 'active' : ''}" data-speed="${s}" type="button">${s}×</button>`,
             )
             .join('')}
-          <button class="speed-btn speed-skip ${this.lastSkipAnimations ? 'active' : ''}" id="btn-toggle-skip" type="button" title="Bỏ qua hoạt ảnh xúc xắc và quân cờ">⏭</button>
-          <button class="speed-btn ${isSoundMuted() ? '' : 'active'}" id="btn-toggle-mute" type="button" title="Bật/tắt âm thanh">${isSoundMuted() ? '🔇' : '🔊'}</button>
+          <button class="speed-btn speed-skip ${this.lastSkipAnimations ? 'active' : ''}" id="btn-toggle-skip" type="button" title="Bỏ qua hoạt ảnh xúc xắc và quân cờ">${svgIcon('skip', 15)}</button>
+          <button class="speed-btn ${isSoundMuted() ? '' : 'active'}" id="btn-toggle-mute" type="button" title="Bật/tắt âm thanh">${isSoundMuted() ? `${svgIcon('sound_off', 15)}` : `${svgIcon('sound_on', 15)}`}</button>
         </div>
       </div>
     `;
@@ -1689,7 +1694,7 @@ export class HudOverlay {
     }
     if (player.jailFreeCards.length > 0 && !player.bankrupt) {
       badges.push(
-        `<span class="player-badge badge-card">🎫 ${player.jailFreeCards.length} thẻ thoát kẹt</span>`,
+        `<span class="player-badge badge-card">${svgIcon('ticket', 15)} ${player.jailFreeCards.length} thẻ thoát kẹt</span>`,
       );
     }
 
@@ -1699,22 +1704,22 @@ export class HudOverlay {
       const cooldown = getSkillCooldownRemaining(state, player);
       const cooldownBadge =
         cooldown === 0
-          ? `<span class="skill-pill skill-ready" title="${escapeHtml(sk.activeDescription)}">⚡ ${escapeHtml(sk.activeName)}: Sẵn sàng</span>`
-          : `<span class="skill-pill skill-cd" title="${escapeHtml(sk.activeDescription)}">⏳ ${escapeHtml(sk.activeName)}: còn ${cooldown}v</span>`;
+          ? `<span class="skill-pill skill-ready" title="${escapeHtml(sk.activeDescription)}">${svgIcon('bolt', 15)} ${escapeHtml(sk.activeName)}: Sẵn sàng</span>`
+          : `<span class="skill-pill skill-cd" title="${escapeHtml(sk.activeDescription)}">${svgIcon('hourglass', 15)} ${escapeHtml(sk.activeName)}: còn ${cooldown}v</span>`;
       const extraBadges: string[] = [];
       if (player.skillId === 'player_main' && player.buyDiscountExpiresRound !== null && state.round <= player.buyDiscountExpiresRound) {
         extraBadges.push(
-          `<span class="skill-pill skill-voucher" title="Giảm 15% (tối đa 45 tr) cho 1 lần mua đất trống, hết hạn cuối Vòng ${player.buyDiscountExpiresRound}">🏷️ -15% (≤45) • V${player.buyDiscountExpiresRound}</span>`,
+          `<span class="skill-pill skill-voucher" title="Giảm 15% (tối đa 45 tr) cho 1 lần mua đất trống, hết hạn cuối Vòng ${player.buyDiscountExpiresRound}">${svgIcon('tag', 15)} -15% (≤45) • V${player.buyDiscountExpiresRound}</span>`,
         );
       }
       if (player.activeBuyDiscount) {
         const discountTile = getTile(player.activeBuyDiscount.tileIndex);
         extraBadges.push(
-          `<span class="skill-pill skill-voucher" title="Giảm 25% (tối đa 80 tr) tại ${escapeHtml(discountTile.name)}">🏷️ -25% • #${discountTile.index}</span>`,
+          `<span class="skill-pill skill-voucher" title="Giảm 25% (tối đa 80 tr) tại ${escapeHtml(discountTile.name)}">${svgIcon('tag', 15)} -25% • #${discountTile.index}</span>`,
         );
       }
       if (player.bonusRollQueued) {
-        extraBadges.push('<span class="skill-pill skill-voucher" title="Được cộng thêm 1 lượt đổ xúc xắc thưởng">🎲 +1 lượt</span>');
+        extraBadges.push(`<span class="skill-pill skill-voucher" title="Được cộng thêm 1 lượt đổ xúc xắc thưởng">${svgIcon('dice', 15)} +1 lượt</span>`);
       }
       skillStripHtml = `
         <div class="player-skill-strip" title="Bị động ${escapeHtml(sk.passiveName)}: ${escapeHtml(sk.passiveDescription)}">
@@ -1728,15 +1733,15 @@ export class HudOverlay {
     if (state.tacticsEnabled && !player.bankrupt) {
       const cardBadges =
         player.tacticCards.length === 0
-          ? `<span class="tactic-pill tactic-empty">🃏 0/${TACTIC_RULES.maxCards} thẻ</span>`
+          ? `<span class="tactic-pill tactic-empty">${svgIcon('card', 15)} 0/${TACTIC_RULES.maxCards} thẻ</span>`
           : player.tacticCards
               .map(
                 (cid) =>
-                  `<span class="tactic-pill" title="${escapeHtml(TACTIC_CARDS[cid].name)}: ${escapeHtml(TACTIC_CARDS[cid].description)}">${TACTIC_CARDS[cid].icon} ${escapeHtml(TACTIC_CARDS[cid].shortName)}</span>`,
+                  `<span class="tactic-pill" title="${escapeHtml(TACTIC_CARDS[cid].name)}: ${escapeHtml(TACTIC_CARDS[cid].description)}">${iconForSymbol(TACTIC_CARDS[cid].icon, 13)} ${escapeHtml(TACTIC_CARDS[cid].shortName)}</span>`,
               )
               .join('');
       const deferredBadge = player.deferredDebt
-        ? `<span class="tactic-pill tactic-debt" title="Đang có nợ hoãn ${player.deferredDebt.amount} tr (hạn Vòng ${player.deferredDebt.dueRound}) — khóa mua đất & xây nhà">⏰ Nợ ${player.deferredDebt.amount} • V${player.deferredDebt.dueRound}</span>`
+        ? `<span class="tactic-pill tactic-debt" title="Đang có nợ hoãn ${player.deferredDebt.amount} tr (hạn Vòng ${player.deferredDebt.dueRound}) — khóa mua đất & xây nhà">${svgIcon('clock', 15)} Nợ ${player.deferredDebt.amount} • V${player.deferredDebt.dueRound}</span>`
         : '';
       tacticStripHtml = `<div class="player-tactic-strip">${cardBadges}${deferredBadge}</div>`;
     }
@@ -1779,14 +1784,14 @@ export class HudOverlay {
               const innerLabel =
                 t.kind === 'station'
                   ? t.index === 25
-                    ? '🚆'
+                    ? `${svgIcon('train', 15)}`
                     : t.index === 35
-                      ? '✈️'
-                      : '🚌'
+                      ? `${svgIcon('plane', 15)}`
+                      : `${svgIcon('bus', 15)}`
                   : t.kind === 'utility'
                     ? t.index === 12
-                      ? '⚡'
-                      : '💧'
+                      ? `${svgIcon('bolt', 15)}`
+                      : `${svgIcon('droplet', 15)}`
                     : String(t.index);
               const buildBadge = prop.hasHotel
                 ? '<span class="swatch-build swatch-hotel" aria-hidden="true"></span>'
@@ -1840,7 +1845,7 @@ export class HudOverlay {
         </div>
 
         <div class="player-location">
-          <span>📍 ${escapeHtml(tile.name)}</span>
+          <span>${svgIcon('pin', 15)} ${escapeHtml(tile.name)}</span>
           <span style="color:#64748b;">Ô #${tile.index}</span>
         </div>
         ${skillStripHtml}
@@ -1967,11 +1972,11 @@ export class HudOverlay {
     const playerColor = player ? this.characters[player.id]?.color ?? '#0f172a' : '#0f172a';
 
     const statusLeft = player
-      ? `<span>Lượt của <strong style="color:${playerColor};">${escapeHtml(player.name)}</strong>${isAiTurn ? ' • 🤖 đang suy nghĩ...' : ''}</span>`
+      ? `<span>Lượt của <strong style="color:${playerColor};">${escapeHtml(player.name)}</strong>${isAiTurn ? ` • ${svgIcon('robot', 15)} đang suy nghĩ...` : ''}</span>`
       : '<span>Ván đấu đã kết thúc</span>';
 
     const errorHtml = errorMessage
-      ? `<span class="action-error">⚠️ ${escapeHtml(errorMessage)}</span>`
+      ? `<span class="action-error">${svgIcon('warn', 15)} ${escapeHtml(errorMessage)}</span>`
       : '';
 
     this.actionStatus.innerHTML = statusLeft + errorHtml;
@@ -1993,40 +1998,45 @@ export class HudOverlay {
       if (!state.skillsEnabled || !player.skillId || !validateUseActiveSkill(state, player.id).ok) {
         return '';
       }
-      let label = `⚡ ${CHARACTER_SKILLS[player.skillId].activeName}`;
+      let iconName: Parameters<typeof svgIcon>[0] = 'bolt';
+      let label: string = CHARACTER_SKILLS[player.skillId].activeName;
       if (player.skillId === 'player_main') {
-        label = '🚌 Bắt xe buýt nhanh';
+        iconName = 'bus';
+        label = 'Bắt xe buýt nhanh';
       } else if (player.skillId === 'co_sau') {
-        label = '🏷️ Chốt deal giá hời (-25%)';
+        iconName = 'tag';
+        label = 'Chốt deal giá hời (-25%)';
       } else if (player.skillId === 'chu_tu') {
-        label = `📊 Kiểm toán thu hồi (+${getChuTuActiveSkillCash(state, player.id)} tr)`;
+        iconName = 'chart';
+        label = `Kiểm toán thu hồi (+${getChuTuActiveSkillCash(state, player.id)} tr)`;
       } else if (player.skillId === 'anh_bay') {
-        label = player.inJail ? '🔥 Tất tay: Thoát kẹt miễn phí' : '🔥 Tất tay: +1 lượt đổ thưởng';
+        iconName = 'flame';
+        label = player.inJail ? 'Tất tay: Thoát kẹt miễn phí' : 'Tất tay: +1 lượt đổ thưởng';
       }
-      return `<button class="btn btn-skill" data-act="use_active_skill" ${disabledAttr}>${escapeHtml(label)}</button>`;
+      return `<button class="btn btn-skill" data-act="use_active_skill" ${disabledAttr}>${svgIcon(iconName, 15)} ${escapeHtml(label)}</button>`;
     };
 
     const buildDeferredDebtButtonHtml = (): string => {
       if (!state.tacticsEnabled || !player.deferredDebt) return '';
       const canPayEarly = validatePayDeferredDebt(state, player.id).ok;
-      return `<button class="btn btn-warning btn-sm" data-act="pay_deferred_debt" ${disabledAttr} ${!canPayEarly ? 'disabled' : ''}>⏰ Trả nợ hoãn (${player.deferredDebt.amount} tr • hạn V${player.deferredDebt.dueRound})</button>`;
+      return `<button class="btn btn-warning btn-sm" data-act="pay_deferred_debt" ${disabledAttr} ${!canPayEarly ? 'disabled' : ''}>${svgIcon('clock', 15)} Trả nợ hoãn (${player.deferredDebt.amount} tr • hạn V${player.deferredDebt.dueRound})</button>`;
     };
 
     if (state.phase === 'pre_roll') {
       const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== player.id);
-      html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>🎲 Đổ xúc xắc</button>`;
+      html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>${svgIcon('dice', 15)} Đổ xúc xắc</button>`;
       html += buildDeferredDebtButtonHtml();
       html += buildSkillButtonHtml();
       if (player.inJail) {
-        html += `<button class="btn btn-warning" data-act="pay_jail_bail" ${disabledAttr} ${player.cash < GAME_RULES.jailBail ? 'disabled' : ''}>💸 Trả ${GAME_RULES.jailBail} tr thoát kẹt</button>`;
+        html += `<button class="btn btn-warning" data-act="pay_jail_bail" ${disabledAttr} ${player.cash < GAME_RULES.jailBail ? 'disabled' : ''}>${svgIcon('money_wing', 15)} Trả ${GAME_RULES.jailBail} tr thoát kẹt</button>`;
         if (player.jailFreeCards.length > 0) {
-          html += `<button class="btn btn-success" data-act="use_jail_card" ${disabledAttr}>🎫 Dùng thẻ thoát kẹt</button>`;
+          html += `<button class="btn btn-success" data-act="use_jail_card" ${disabledAttr}>${svgIcon('ticket', 15)} Dùng thẻ thoát kẹt</button>`;
         }
       }
       html += `
         <div class="action-secondary-row">
-          <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>🤝 Đổi đất</button>
-          <button class="btn btn-sm btn-outline" id="btn-open-assets" type="button" ${disabledAttr}>🏦 Thế chấp</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>${svgIcon('trade', 15)} Đổi đất</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-assets" type="button" ${disabledAttr}>${svgIcon('bank', 15)} Thế chấp</button>
         </div>
       `;
     } else if (state.phase === 'buy_decision' && state.pendingBuyTileIndex !== null) {
@@ -2037,45 +2047,45 @@ export class HudOverlay {
         const canBuy = !lockedByDebt && player.cash >= priceInfo.finalPrice;
         html += buildSkillButtonHtml();
         const discountTag = priceInfo.discount > 0 ? ` • giảm ${priceInfo.discount} tr` : '';
-        html += `<button class="btn btn-success btn-lg" data-act="buy_property" ${disabledAttr} ${!canBuy ? 'disabled' : ''}>🏠 Mua ${escapeHtml(tile.name)} (${priceInfo.finalPrice} tr${discountTag})</button>`;
+        html += `<button class="btn btn-success btn-lg" data-act="buy_property" ${disabledAttr} ${!canBuy ? 'disabled' : ''}>${svgIcon('house', 15)} Mua ${escapeHtml(tile.name)} (${priceInfo.finalPrice} tr${discountTag})</button>`;
         html += lockedByDebt
-          ? `<div class="action-subnote phase-debt">⏰ Đang có nợ hoãn ${player.deferredDebt!.amount} tr (hạn V${player.deferredDebt!.dueRound}) — tạm khóa mua đất. Bấm Bỏ qua để đấu giá.</div>`
+          ? `<div class="action-subnote phase-debt">${svgIcon('clock', 15)} Đang có nợ hoãn ${player.deferredDebt!.amount} tr (hạn V${player.deferredDebt!.dueRound}) — tạm khóa mua đất. Bấm Bỏ qua để đấu giá.</div>`
           : canBuy
             ? `<div class="action-subnote">Được: sở hữu ô ${escapeHtml(tile.name)}. Mất: ${priceInfo.finalPrice} tr${priceInfo.discount > 0 ? ` (gốc ${priceInfo.basePrice} tr, giảm ${priceInfo.discount} tr)` : ''} (còn ${formatMoney(player.cash - priceInfo.finalPrice)}).</div>`
             : `<div class="action-subnote">Không đủ tiền mua (thiếu ${formatMoney(priceInfo.finalPrice - player.cash)}). Bấm Bỏ qua để đấu giá.</div>`;
-        html += `<button class="btn btn-warning" data-act="decline_property" ${disabledAttr}>🔨 Bỏ qua (Đấu giá)</button>`;
+        html += `<button class="btn btn-warning" data-act="decline_property" ${disabledAttr}>${svgIcon('gavel', 15)} Bỏ qua (Đấu giá)</button>`;
       }
     } else if (state.phase === 'step_adjust') {
-      html += `<div class="action-subnote phase-tactic">🧭 Đã đổ xúc xắc! Chọn chỉnh <strong>-1 / 0 / +1 bước</strong> ở giữa màn hình trước khi di chuyển.</div>`;
+      html += `<div class="action-subnote phase-tactic">${svgIcon('compass', 15)} Đã đổ xúc xắc! Chọn chỉnh <strong>-1 / 0 / +1 bước</strong> ở giữa màn hình trước khi di chuyển.</div>`;
     } else if (state.phase === 'rent_decision') {
-      html += `<div class="action-subnote phase-tactic">🛡️ Chọn dùng thẻ <strong>Giảm nửa tiền thuê</strong> hoặc trả đủ ở giữa màn hình.</div>`;
+      html += `<div class="action-subnote phase-tactic">${svgIcon('shield', 15)} Chọn dùng thẻ <strong>Giảm nửa tiền thuê</strong> hoặc trả đủ ở giữa màn hình.</div>`;
     } else if (state.phase === 'tactic_choice') {
-      html += `<div class="action-subnote phase-tactic">🃏 Bạn vừa qua Xuất phát! Chọn <strong>1 trong 3 thẻ mưu kế</strong> ở giữa màn hình.</div>`;
+      html += `<div class="action-subnote phase-tactic">${svgIcon('card', 15)} Bạn vừa qua Xuất phát! Chọn <strong>1 trong 3 thẻ mưu kế</strong> ở giữa màn hình.</div>`;
     } else if (state.phase === 'post_roll') {
       const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== player.id);
       if (state.extraRollEarned) {
-        html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>🎲 Đổ tiếp (Lượt thưởng!)</button>`;
+        html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>${svgIcon('dice', 15)} Đổ tiếp (Lượt thưởng!)</button>`;
       } else {
-        html += `<button class="btn btn-success btn-lg" data-act="end_turn" ${disabledAttr}>➡️ Kết thúc lượt</button>`;
+        html += `<button class="btn btn-success btn-lg" data-act="end_turn" ${disabledAttr}>${svgIcon('arrow_right', 15)} Kết thúc lượt</button>`;
       }
       html += buildDeferredDebtButtonHtml();
       html += buildSkillButtonHtml();
       html += `
         <div class="action-secondary-row">
-          <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>🤝 Đổi đất</button>
-          <button class="btn btn-sm btn-outline" id="btn-open-assets" type="button" ${disabledAttr}>🏦 Thế chấp</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>${svgIcon('trade', 15)} Đổi đất</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-assets" type="button" ${disabledAttr}>${svgIcon('bank', 15)} Thế chấp</button>
         </div>
       `;
       html += `<div class="action-subnote">Bấm vào ô đất sở hữu để xây nhà, hoặc mở Thế chấp / Đổi đất ở trên.</div>`;
     } else if (state.phase === 'auction' && state.pendingAuction) {
       const tile = getTile(state.pendingAuction.tileIndex);
-      html += `<div class="action-subnote phase-auction">🔨 Đang đấu giá <strong>${escapeHtml(tile.name)}</strong>. Xem bảng đấu giá ở giữa màn hình.</div>`;
+      html += `<div class="action-subnote phase-auction">${svgIcon('gavel', 15)} Đang đấu giá <strong>${escapeHtml(tile.name)}</strong>. Xem bảng đấu giá ở giữa màn hình.</div>`;
     } else if (state.phase === 'debt' && state.pendingDebts.length > 0) {
       const debt = state.pendingDebts[0];
-      html += `<div class="action-subnote phase-debt">⚠️ Cần trả nợ <strong>${debt.amount} tr</strong>. Xem bảng xử lý nợ ở giữa màn hình.</div>`;
+      html += `<div class="action-subnote phase-debt">${svgIcon('warn', 15)} Cần trả nợ <strong>${debt.amount} tr</strong>. Xem bảng xử lý nợ ở giữa màn hình.</div>`;
     } else if (state.phase === 'trade_response' && state.pendingTrade) {
       const fromPlayer = state.players.find((p) => p.id === state.pendingTrade!.offer.fromPlayerId);
-      html += `<div class="action-subnote phase-trade">🤝 Đề nghị đổi đất từ <strong>${escapeHtml(fromPlayer?.name ?? 'Đối thủ')}</strong> đang chờ phản hồi.</div>`;
+      html += `<div class="action-subnote phase-trade">${svgIcon('trade', 15)} Đề nghị đổi đất từ <strong>${escapeHtml(fromPlayer?.name ?? 'Đối thủ')}</strong> đang chờ phản hồi.</div>`;
     }
 
     this.actionButtons.innerHTML = html;
@@ -2130,7 +2140,7 @@ export class HudOverlay {
         style="left:${CARD_SLOT_RECT.x}px;top:${CARD_SLOT_RECT.y}px;width:${CARD_SLOT_RECT.w}px;height:${CARD_SLOT_RECT.h}px;"
       >
         <div class="card-toast-head">
-          <span class="card-toast-badge">${isFate ? '🎴' : '❓'} ${deckLabel}</span>
+          <span class="card-toast-badge">${isFate ? `${svgIcon('fate', 15)}` : `${svgIcon('chance', 15)}`} ${deckLabel}</span>
           <button class="btn btn-sm card-toast-close" id="btn-dismiss-card" type="button">Đóng</button>
         </div>
         <div class="card-toast-title">${escapeHtml(card.title)}</div>
@@ -2150,16 +2160,17 @@ export class HudOverlay {
   ): void {
     if (
       selectedTileIndex === null ||
-      state.phase === 'step_adjust' ||
-      state.phase === 'rent_decision' ||
-      state.phase === 'tactic_choice' ||
-      state.phase === 'auction' ||
-      state.phase === 'debt' ||
-      state.phase === 'trade_response' ||
-      state.phase === 'game_over' ||
-      this.assetModalOpen ||
-      this.tradeModalOpen ||
-      this.saveModalOpen
+      shouldHideTileDrawer({
+        selectedTileIndex,
+        phase: state.phase,
+        hasBlockingOverlay:
+          this.setupOpen ||
+          this.pendingIntroChapterId !== null ||
+          this.achievementsModalOpen ||
+          this.assetModalOpen ||
+          this.tradeModalOpen ||
+          this.saveModalOpen,
+      })
     ) {
       this.drawerHost.innerHTML = '';
       return;
@@ -2186,7 +2197,7 @@ export class HudOverlay {
         notes.push(`giá xây ${pct > 0 ? `+${pct}%` : `${pct}%`}`);
       }
       if (evInfo && notes.length > 0) {
-        bodyHtml += `<div class="drawer-event-note">${evInfo.icon} <strong>${escapeHtml(evInfo.name)}</strong>: ${notes.join(', ')} (còn ${evInfo.remainingRounds} vòng).</div>`;
+        bodyHtml += `<div class="drawer-event-note">${iconForSymbol(evInfo.icon, 16)} <strong>${escapeHtml(evInfo.name)}</strong>: ${notes.join(', ')} (còn ${evInfo.remainingRounds} vòng).</div>`;
       }
     }
 
@@ -2200,7 +2211,7 @@ export class HudOverlay {
         </div>
         <div style="display:flex;justify-content:space-between;font-weight:700;">
           <span>Chủ sở hữu: ${owner ? escapeHtml(owner.name) : 'Ngân hàng'}</span>
-          <span>${prop?.mortgaged ? '🔴 Đang thế chấp' : prop?.hasHotel ? '🏢 1 cao ốc' : `🏠 ${prop?.houses ?? 0} nhà`}</span>
+          <span>${prop?.mortgaged ? `${svgIcon('dot_red', 15)} Đang thế chấp` : prop?.hasHotel ? `${svgIcon('hotel', 15)} 1 cao ốc` : `${svgIcon('house', 15)} ${prop?.houses ?? 0} nhà`}</span>
         </div>
         <table class="rent-table">
           <tr class="${level === 0 ? 'active-row' : ''}"><td>Đất trống (đủ nhóm ×2)</td><td>${tile.rents[0]} tr</td></tr>
@@ -2217,7 +2228,7 @@ export class HudOverlay {
           <span>Bến / Ga / Sân bay</span>
           <span>Giá mua: ${tile.price} tr</span>
         </div>
-        <div style="font-weight:700;">Chủ sở hữu: ${owner ? escapeHtml(owner.name) : 'Ngân hàng'} ${prop?.mortgaged ? '• 🔴 Đang thế chấp' : ''}</div>
+        <div style="font-weight:700;">Chủ sở hữu: ${owner ? escapeHtml(owner.name) : 'Ngân hàng'} ${prop?.mortgaged ? `• ${svgIcon('dot_red', 15)} Đang thế chấp` : ''}</div>
         <table class="rent-table">
           <tr><td>Sở hữu 1 trạm</td><td>25 tr</td></tr>
           <tr><td>Sở hữu 2 trạm</td><td>50 tr</td></tr>
@@ -2231,7 +2242,7 @@ export class HudOverlay {
           <span>Tiện ích thành phố</span>
           <span>Giá mua: ${tile.price} tr</span>
         </div>
-        <div style="font-weight:700;">Chủ sở hữu: ${owner ? escapeHtml(owner.name) : 'Ngân hàng'} ${prop?.mortgaged ? '• 🔴 Đang thế chấp' : ''}</div>
+        <div style="font-weight:700;">Chủ sở hữu: ${owner ? escapeHtml(owner.name) : 'Ngân hàng'} ${prop?.mortgaged ? `• ${svgIcon('dot_red', 15)} Đang thế chấp` : ''}</div>
         <p style="margin:4px 0;">Tiền thuê: tổng xúc xắc × 4. Có cả Điện lực và Cấp nước thì × 10.</p>
       `;
     } else if (tile.kind === 'tax') {
@@ -2420,7 +2431,7 @@ export class HudOverlay {
 
     const feedbackHtml = this.saveModalFeedback
       ? `<div class="save-feedback-banner save-fb-${this.saveModalFeedback.kind}">
-          <span>${this.saveModalFeedback.kind === 'success' ? '✅' : '⚠️'} ${escapeHtml(this.saveModalFeedback.message)}</span>
+          <span>${this.saveModalFeedback.kind === 'success' ? `${svgIcon('check_circle', 15)}` : `${svgIcon('warn', 15)}`} ${escapeHtml(this.saveModalFeedback.message)}</span>
         </div>`
       : '';
 
@@ -2452,10 +2463,10 @@ export class HudOverlay {
                 </div>
               </div>
               <div class="save-slot-actions">
-                ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-warning btn-sm" data-save-write="${slotAttr}" type="button">💾 Lưu đè</button>` : ''}
-                <button class="btn btn-primary btn-sm" data-save-load="${slotAttr}" type="button">📂 Tải ván</button>
-                <button class="btn btn-outline btn-sm" data-save-export="${slotAttr}" type="button" title="Xuất ô này ra file .json">⬇️ Xuất</button>
-                <button class="btn btn-danger btn-sm" data-save-delete="${slotAttr}" type="button" title="Xóa ô lưu này">🗑️</button>
+                ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-warning btn-sm" data-save-write="${slotAttr}" type="button">${svgIcon('save', 15)} Lưu đè</button>` : ''}
+                <button class="btn btn-primary btn-sm" data-save-load="${slotAttr}" type="button">${svgIcon('folder', 15)} Tải ván</button>
+                <button class="btn btn-outline btn-sm" data-save-export="${slotAttr}" type="button" title="Xuất ô này ra file .json">${svgIcon('download', 15)} Xuất</button>
+                <button class="btn btn-danger btn-sm" data-save-delete="${slotAttr}" type="button" title="Xóa ô lưu này">${svgIcon('trash', 15)}</button>
               </div>
             </div>
           `;
@@ -2465,7 +2476,7 @@ export class HudOverlay {
           return `
             <div class="save-slot-row is-corrupted">
               <div class="save-slot-left">
-                <div class="save-slot-empty-icon">⚠️</div>
+                <div class="save-slot-empty-icon">${svgIcon('warn', 15)}</div>
                 <div class="save-slot-info">
                   <div class="save-slot-title-row">
                     <strong>${escapeHtml(entry.title)}</strong>
@@ -2475,8 +2486,8 @@ export class HudOverlay {
                 </div>
               </div>
               <div class="save-slot-actions">
-                ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-warning btn-sm" data-save-write="${slotAttr}" type="button">💾 Lưu đè</button>` : ''}
-                <button class="btn btn-danger btn-sm" data-save-delete="${slotAttr}" type="button">🗑️ Xóa lỗi</button>
+                ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-warning btn-sm" data-save-write="${slotAttr}" type="button">${svgIcon('save', 15)} Lưu đè</button>` : ''}
+                <button class="btn btn-danger btn-sm" data-save-delete="${slotAttr}" type="button">${svgIcon('trash', 15)} Xóa lỗi</button>
               </div>
             </div>
           `;
@@ -2485,7 +2496,7 @@ export class HudOverlay {
         return `
           <div class="save-slot-row is-empty ${entry.isAuto ? 'is-auto' : ''}">
             <div class="save-slot-left">
-              <div class="save-slot-empty-icon">${entry.isAuto ? '🔄' : '📁'}</div>
+              <div class="save-slot-empty-icon">${entry.isAuto ? `${svgIcon('refresh', 15)}` : `${svgIcon('folder', 15)}`}</div>
               <div class="save-slot-info">
                 <div class="save-slot-title-row">
                   <strong>${escapeHtml(entry.title)}</strong>
@@ -2495,7 +2506,7 @@ export class HudOverlay {
               </div>
             </div>
             <div class="save-slot-actions">
-              ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-success btn-sm" data-save-write="${slotAttr}" type="button">💾 Lưu vào đây</button>` : ''}
+              ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-success btn-sm" data-save-write="${slotAttr}" type="button">${svgIcon('save', 15)} Lưu vào đây</button>` : ''}
             </div>
           </div>
         `;
@@ -2507,7 +2518,7 @@ export class HudOverlay {
         <div class="modal-card xl">
           <div class="dialog-header-row">
             <div>
-              <h2 class="modal-title" style="text-align:left;">💾 Lưu &amp; Tải ván đấu</h2>
+              <h2 class="modal-title" style="text-align:left;">${svgIcon('save', 15)} Lưu &amp; Tải ván đấu</h2>
               <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Tự động lưu sau mỗi lượt • 3 ô lưu trình duyệt • Xuất &amp; nhập file .json (giữ nguyên chuỗi xúc xắc PRNG)</p>
             </div>
             <button class="btn btn-sm" id="btn-close-save-modal" type="button">${this.saveModalFromSetup ? '← Quay lại tạo ván' : 'Đóng'}</button>
@@ -2519,8 +2530,8 @@ export class HudOverlay {
 
           <div class="save-file-bar">
             <div class="save-file-left">
-              ${!this.saveModalFromSetup ? '<button class="btn btn-outline" id="btn-export-current-save" type="button">⬇️ Xuất ván đang chơi (.json)</button>' : ''}
-              <button class="btn btn-primary" id="btn-trigger-import-save" type="button">⬆️ Nhập file lưu (.json)</button>
+              ${!this.saveModalFromSetup ? `<button class="btn btn-outline" id="btn-export-current-save" type="button">${svgIcon('download', 15)} Xuất ván đang chơi (.json)</button>` : ''}
+              <button class="btn btn-primary" id="btn-trigger-import-save" type="button">${svgIcon('upload', 15)} Nhập file lưu (.json)</button>
               <input id="input-import-save-file" type="file" accept=".json,application/json" class="hidden" />
             </div>
           </div>
@@ -2833,18 +2844,18 @@ export class HudOverlay {
           : `<span>bằng đúng giá niêm yết</span>`;
 
     const groupBadge = vm.completesGroup
-      ? `<span class="impact-pill impact-good">🎉 Thắng ô này sẽ ĐỦ NHÓM ${vm.groupId ?? ''}!</span>`
+      ? `<span class="impact-pill impact-good">${svgIcon('sparkle', 15)} Thắng ô này sẽ ĐỦ NHÓM ${vm.groupId ?? ''}!</span>`
       : vm.totalInGroup > 0
         ? `<span class="impact-pill impact-neutral">Nhóm hiện có: ${vm.ownedInGroup}/${vm.totalInGroup} ô</span>`
         : '';
 
     const bidErrorHtml =
       !isAiTurn && bidder && !vm.canAffordBid
-        ? `<div class="inline-warning">⚠️ ${cannotAffordMin ? `Bạn chỉ có ${formatMoney(bidder.cash)}, không đủ mức tối thiểu ${vm.minBid} tr.` : `Giá đặt ${vm.previewBid} tr vượt quá tiền mặt ${formatMoney(bidder.cash)}.`}</div>`
+        ? `<div class="inline-warning">${svgIcon('warn', 15)} ${cannotAffordMin ? `Bạn chỉ có ${formatMoney(bidder.cash)}, không đủ mức tối thiểu ${vm.minBid} tr.` : `Giá đặt ${vm.previewBid} tr vượt quá tiền mặt ${formatMoney(bidder.cash)}.`}</div>`
         : '';
 
     const footerAreaHtml = isAiTurn
-      ? `<div class="ai-wait-banner">🤖 Đang chờ <strong style="color:${bidderColor};">${escapeHtml(bidder?.name ?? 'AI')}</strong> quyết định trả giá hoặc bỏ lượt...</div>`
+      ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Đang chờ <strong style="color:${bidderColor};">${escapeHtml(bidder?.name ?? 'AI')}</strong> quyết định trả giá hoặc bỏ lượt...</div>`
       : `
         <div class="bid-controls">
           <div class="bid-input-group">
@@ -2879,7 +2890,7 @@ export class HudOverlay {
             </div>
           </div>
           <div class="modal-actions">
-            <button class="btn btn-success btn-lg" id="btn-place-bid" type="button" ${canPlaceBid ? '' : 'disabled'}>🔨 Trả giá ${vm.previewBid} tr</button>
+            <button class="btn btn-success btn-lg" id="btn-place-bid" type="button" ${canPlaceBid ? '' : 'disabled'}>${svgIcon('gavel', 15)} Trả giá ${vm.previewBid} tr</button>
             <button class="btn btn-danger btn-lg" id="btn-pass-bid" type="button" ${disabledControls ? 'disabled' : ''}>Bỏ lượt (không mất tiền)</button>
           </div>
         </div>
@@ -2891,7 +2902,7 @@ export class HudOverlay {
           <div class="dialog-tile-banner" style="background:${vm.color};">
             <div>
               <div class="dialog-banner-eyebrow">
-                🔨 ${vm.isBankruptcyAuction ? `ĐẤU GIÁ PHÁ SẢN${vm.remainingQueueCount > 0 ? ` • còn ${vm.remainingQueueCount} ô chờ` : ''}` : 'PHIÊN ĐẤU GIÁ CÔNG KHAI'}
+                ${svgIcon('gavel', 15)} ${vm.isBankruptcyAuction ? `ĐẤU GIÁ PHÁ SẢN${vm.remainingQueueCount > 0 ? ` • còn ${vm.remainingQueueCount} ô chờ` : ''}` : 'PHIÊN ĐẤU GIÁ CÔNG KHAI'}
               </div>
               <h2 class="dialog-banner-title">${escapeHtml(vm.tileName)} <span class="dialog-banner-sub">• ${escapeHtml(vm.groupLabel)}</span></h2>
             </div>
@@ -2942,12 +2953,12 @@ export class HudOverlay {
       const placeBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-place-bid');
       if (placeBtn) {
         placeBtn.disabled = !check.valid;
-        placeBtn.textContent = `🔨 Trả giá ${check.bid} tr`;
+        placeBtn.innerHTML = `${svgIcon('gavel', 16)} Trả giá ${check.bid} tr`;
       }
       const errSlot = this.modalHost.querySelector('#auction-bid-error-slot');
       if (errSlot) {
         errSlot.innerHTML = check.errorText
-          ? `<div class="inline-warning">⚠️ ${escapeHtml(check.errorText)}</div>`
+          ? `<div class="inline-warning">${svgIcon('warn', 15)} ${escapeHtml(check.errorText)}</div>`
           : '';
       }
       const gainTitle = this.modalHost.querySelector('#auction-gain-title');
@@ -3113,11 +3124,11 @@ export class HudOverlay {
 
     const fromGroupBonus =
       preview.from.completesGroups.length > 0
-        ? `<span class="impact-pill impact-good">🎉 Bạn đủ nhóm ${preview.from.completesGroups.join(', ')}!</span>`
+        ? `<span class="impact-pill impact-good">${svgIcon('sparkle', 15)} Bạn đủ nhóm ${preview.from.completesGroups.join(', ')}!</span>`
         : '';
     const toGroupBonus =
       preview.to.completesGroups.length > 0
-        ? `<span class="impact-pill impact-warn">⚠️ ${escapeHtml(toPlayer.name)} đủ nhóm ${preview.to.completesGroups.join(', ')}</span>`
+        ? `<span class="impact-pill impact-warn">${svgIcon('warn', 15)} ${escapeHtml(toPlayer.name)} đủ nhóm ${preview.to.completesGroups.join(', ')}</span>`
         : '';
 
     this.modalHost.innerHTML = `
@@ -3125,7 +3136,7 @@ export class HudOverlay {
         <div class="modal-card xl">
           <div class="dialog-header-row">
             <div>
-              <h2 class="modal-title" style="text-align:left;">🤝 Đề nghị đổi đất</h2>
+              <h2 class="modal-title" style="text-align:left;">${svgIcon('trade', 15)} Đề nghị đổi đất</h2>
               <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Chọn đối tác và tài sản muốn trao đổi. Xem kỹ phần Được / Mất trước khi gửi.</p>
             </div>
             <button class="btn btn-sm" id="btn-close-trade" type="button">${fromDebt ? '← Quay lại xử lý nợ' : 'Đóng'}</button>
@@ -3167,7 +3178,7 @@ export class HudOverlay {
               ${
                 fromPlayer.jailFreeCards.length > 0
                   ? `<div class="trade-card-row">
-                      <span>🎫 Thẻ thoát kẹt (có ${fromPlayer.jailFreeCards.length}):</span>
+                      <span>${svgIcon('ticket', 15)} Thẻ thoát kẹt (có ${fromPlayer.jailFreeCards.length}):</span>
                       <select id="trade-offer-cards" class="setup-ai-select">
                         ${Array.from({ length: fromPlayer.jailFreeCards.length + 1 }, (_, n) => `<option value="${n}" ${n === draft.offerJailCards ? 'selected' : ''}>${n} thẻ</option>`).join('')}
                       </select>
@@ -3195,7 +3206,7 @@ export class HudOverlay {
               ${
                 toPlayer.jailFreeCards.length > 0
                   ? `<div class="trade-card-row">
-                      <span>🎫 Thẻ thoát kẹt (có ${toPlayer.jailFreeCards.length}):</span>
+                      <span>${svgIcon('ticket', 15)} Thẻ thoát kẹt (có ${toPlayer.jailFreeCards.length}):</span>
                       <select id="trade-request-cards" class="setup-ai-select">
                         ${Array.from({ length: toPlayer.jailFreeCards.length + 1 }, (_, n) => `<option value="${n}" ${n === draft.requestJailCards ? 'selected' : ''}>${n} thẻ</option>`).join('')}
                       </select>
@@ -3224,7 +3235,7 @@ export class HudOverlay {
             <span>Chênh lệch tài sản quy đổi: <strong class="${preview.from.netWorthDelta >= 0 ? 'text-income' : 'text-expense'}">${this.getSignedMoney(preview.from.netWorthDelta)}</strong> <small>(đất thế chấp tính 50%)</small></span>
           </div>
 
-          <div id="trade-validation-slot">${!preview.validation.ok ? `<div class="inline-warning">⚠️ ${escapeHtml(preview.validation.error)}</div>` : ''}</div>
+          <div id="trade-validation-slot">${!preview.validation.ok ? `<div class="inline-warning">${svgIcon('warn', 15)} ${escapeHtml(preview.validation.error)}</div>` : ''}</div>
 
           <div class="modal-actions">
             <button class="btn" id="btn-cancel-trade" type="button">${fromDebt ? '← Quay lại xử lý nợ' : 'Hủy'}</button>
@@ -3320,7 +3331,7 @@ export class HudOverlay {
       const valSlot = this.modalHost.querySelector('#trade-validation-slot');
       if (valSlot) {
         valSlot.innerHTML = !livePreview.validation.ok
-          ? `<div class="inline-warning">⚠️ ${escapeHtml(livePreview.validation.error)}</div>`
+          ? `<div class="inline-warning">${svgIcon('warn', 15)} ${escapeHtml(livePreview.validation.error)}</div>`
           : '';
       }
       const sendBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-send-trade');
@@ -3401,21 +3412,21 @@ export class HudOverlay {
         `);
       }
       if (cash > 0) {
-        items.push(`<div class="summary-asset-row"><span>💵</span><span class="summary-asset-name">Tiền mặt</span><strong>${formatMoney(cash)}</strong></div>`);
+        items.push(`<div class="summary-asset-row"><span>${svgIcon('money_wing', 15)}</span><span class="summary-asset-name">Tiền mặt</span><strong>${formatMoney(cash)}</strong></div>`);
       }
       if (cards > 0) {
-        items.push(`<div class="summary-asset-row"><span>🎫</span><span class="summary-asset-name">Thẻ thoát kẹt xe</span><strong>${cards} thẻ</strong></div>`);
+        items.push(`<div class="summary-asset-row"><span>${svgIcon('ticket', 15)}</span><span class="summary-asset-name">Thẻ thoát kẹt xe</span><strong>${cards} thẻ</strong></div>`);
       }
       return items.length > 0 ? items.join('') : '<div class="mini-empty">Không có gì</div>';
     };
 
     const receiverBonus =
       preview.to.completesGroups.length > 0
-        ? `<div class="impact-pill impact-good">🎉 Đồng ý sẽ giúp ${escapeHtml(preview.to.playerName)} ĐỦ NHÓM ${preview.to.completesGroups.join(', ')}!</div>`
+        ? `<div class="impact-pill impact-good">${svgIcon('sparkle', 15)} Đồng ý sẽ giúp ${escapeHtml(preview.to.playerName)} ĐỦ NHÓM ${preview.to.completesGroups.join(', ')}!</div>`
         : '';
     const senderBonus =
       preview.from.completesGroups.length > 0
-        ? `<div class="impact-pill impact-warn">⚠️ Đối phương (${escapeHtml(preview.from.playerName)}) sẽ ĐỦ NHÓM ${preview.from.completesGroups.join(', ')}!</div>`
+        ? `<div class="impact-pill impact-warn">${svgIcon('warn', 15)} Đối phương (${escapeHtml(preview.from.playerName)}) sẽ ĐỦ NHÓM ${preview.from.completesGroups.join(', ')}!</div>`
         : '';
 
     this.modalHost.innerHTML = `
@@ -3466,10 +3477,10 @@ export class HudOverlay {
 
           ${
             isAiTurn
-              ? `<div class="ai-wait-banner">🤖 Đang chờ <strong style="color:${toCh.color};">${escapeHtml(preview.to.playerName)}</strong> cân nhắc đề nghị đổi đất...</div>`
+              ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Đang chờ <strong style="color:${toCh.color};">${escapeHtml(preview.to.playerName)}</strong> cân nhắc đề nghị đổi đất...</div>`
               : `<div class="modal-actions">
-                  <button class="btn btn-success btn-lg" id="btn-accept-trade" type="button" ${busy ? 'disabled' : ''}>✅ Đồng ý đổi đất</button>
-                  <button class="btn btn-danger btn-lg" id="btn-reject-trade" type="button" ${busy ? 'disabled' : ''}>✖ Từ chối</button>
+                  <button class="btn btn-success btn-lg" id="btn-accept-trade" type="button" ${busy ? 'disabled' : ''}>${svgIcon('check_circle', 15)} Đồng ý đổi đất</button>
+                  <button class="btn btn-danger btn-lg" id="btn-reject-trade" type="button" ${busy ? 'disabled' : ''}>${svgIcon('close', 15)} Từ chối</button>
                 </div>`
           }
         </div>
@@ -3494,9 +3505,9 @@ export class HudOverlay {
         : summary.rows
             .map((r) => {
               const buildText = r.hasHotel
-                ? '🏢 1 cao ốc'
+                ? `${svgIcon('hotel', 15)} 1 cao ốc`
                 : r.houses > 0
-                  ? `🏠 ${r.houses} nhà`
+                  ? `${svgIcon('house', 15)} ${r.houses} nhà`
                   : '';
               const statusBadge = r.mortgaged
                 ? '<span class="mini-badge badge-mort">Đang thế chấp</span>'
@@ -3565,7 +3576,7 @@ export class HudOverlay {
             <div style="display:flex;align-items:center;gap:12px;">
               <img class="header-avatar" src="${this.avatarUris[playerId]}" alt="${escapeHtml(summary.playerName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
               <div>
-                <h2 class="modal-title" style="text-align:left;">🏦 Thế chấp & Quản lý tài sản</h2>
+                <h2 class="modal-title" style="text-align:left;">${svgIcon('bank', 15)} Thế chấp & Quản lý tài sản</h2>
                 <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Của <strong style="color:${ch.color};">${escapeHtml(summary.playerName)}</strong> • Thế chấp nhận 50% giá mua, chuộc lại trả thêm 10% lãi.</p>
               </div>
             </div>
@@ -3594,7 +3605,7 @@ export class HudOverlay {
           <div class="asset-manage-list">${rowsHtml}</div>
 
           <div class="modal-actions">
-            <button class="btn btn-primary" id="btn-assets-open-trade" type="button">🤝 Mở đổi đất</button>
+            <button class="btn btn-primary" id="btn-assets-open-trade" type="button">${svgIcon('trade', 15)} Mở đổi đất</button>
           </div>
         </div>
       </div>
@@ -3660,7 +3671,7 @@ export class HudOverlay {
 
     const assetsHtml = actionableRows
       .map((r) => {
-        const buildText = r.hasHotel ? '🏢 Cao ốc' : r.houses > 0 ? `🏠 ${r.houses} nhà` : '';
+        const buildText = r.hasHotel ? `${svgIcon('hotel', 15)} Cao ốc` : r.houses > 0 ? `${svgIcon('house', 15)} ${r.houses} nhà` : '';
         return `
           <div class="debt-asset-row">
             <div class="debt-asset-info">
@@ -3695,7 +3706,7 @@ export class HudOverlay {
             <div class="debt-parties">
               <img class="header-avatar" src="${this.avatarUris[debtor.id]}" alt="${escapeHtml(debtor.name)}" style="border-color:${debtorCh.color};background:${debtorCh.accentColor};" />
               <div>
-                <div class="dialog-banner-eyebrow">⚠️ XỬ LÝ KHOẢN NỢ ${state.pendingDebts.length > 1 ? `(1/${state.pendingDebts.length} khoản đang chờ)` : ''}</div>
+                <div class="dialog-banner-eyebrow">${svgIcon('warn', 15)} XỬ LÝ KHOẢN NỢ ${state.pendingDebts.length > 1 ? `(1/${state.pendingDebts.length} khoản đang chờ)` : ''}</div>
                 <h2 class="dialog-banner-title">${escapeHtml(debtor.name)} nợ ${creditor ? escapeHtml(creditor.name) : 'Ngân hàng'}</h2>
                 <div class="dialog-banner-sub">Lý do: ${escapeHtml(debt.reason)}</div>
               </div>
@@ -3738,17 +3749,17 @@ export class HudOverlay {
 
           ${
             isAiTurn
-              ? `<div class="ai-wait-banner">🤖 Đang chờ <strong style="color:${debtorCh.color};">${escapeHtml(debtor.name)}</strong> xử lý khoản nợ ${formatMoney(debt.amount)}...</div>`
+              ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Đang chờ <strong style="color:${debtorCh.color};">${escapeHtml(debtor.name)}</strong> xử lý khoản nợ ${formatMoney(debt.amount)}...</div>`
               : `<div class="modal-actions">
                   <button class="btn btn-success btn-lg" id="btn-pay-debt" type="button" ${busy || !canPay ? 'disabled' : ''}>
-                    ${canPay ? `✅ Trả nợ ${debt.amount} tr (còn ${diff} tr)` : `Cần thêm ${Math.abs(diff)} tr để trả`}
+                    ${canPay ? `${svgIcon('check_circle', 15)} Trả nợ ${debt.amount} tr (còn ${diff} tr)` : `Cần thêm ${Math.abs(diff)} tr để trả`}
                   </button>
                   ${
                     canDeferCurrentDebt(state, debtor.id)
-                      ? `<button class="btn btn-warning" id="btn-defer-debt" type="button" ${busy ? 'disabled' : ''}>⏰ Hoãn nợ 2 vòng (đến Vòng ${state.round + TACTIC_RULES.deferDebtRounds})</button>`
+                      ? `<button class="btn btn-warning" id="btn-defer-debt" type="button" ${busy ? 'disabled' : ''}>${svgIcon('clock', 15)} Hoãn nợ 2 vòng (đến Vòng ${state.round + TACTIC_RULES.deferDebtRounds})</button>`
                       : ''
                   }
-                  <button class="btn btn-primary" id="btn-debt-trade" type="button" ${busy || aliveOthers.length === 0 ? 'disabled' : ''}>🤝 Đổi đất gom tiền</button>
+                  <button class="btn btn-primary" id="btn-debt-trade" type="button" ${busy || aliveOthers.length === 0 ? 'disabled' : ''}>${svgIcon('trade', 15)} Đổi đất gom tiền</button>
                   <button class="btn btn-danger" id="btn-bankrupt" type="button" ${busy ? 'disabled' : ''}>Tuyên bố phá sản...</button>
                 </div>`
           }
@@ -3812,14 +3823,14 @@ export class HudOverlay {
                 (t) => `
                 <span class="prop-chip ${t.mortgaged ? 'mortgaged' : ''}">
                   <span class="prop-dot" style="background:${t.color};"></span>
-                  <span>${escapeHtml(t.name)}${t.hasHotel ? ' 🏢' : t.houses > 0 ? ` ${'🏠'.repeat(t.houses)}` : ''}${t.mortgaged ? ' (TC)' : ''}</span>
+                  <span>${escapeHtml(t.name)}${t.hasHotel ? ` ${svgIcon('hotel', 15)}` : t.houses > 0 ? ` ${`${svgIcon('house', 15)}`.repeat(t.houses)}` : ''}${t.mortgaged ? ' (TC)' : ''}</span>
                 </span>`,
               )
               .join('')}
           </div>`;
 
     const avoidableBanner = bp.canAvoidBankruptcy
-      ? `<div class="inline-warning">⚠️ Bạn vẫn có thể xoay đủ <strong>${formatMoney(bp.maxCashIfLiquidated)}</strong> (vượt khoản nợ ${formatMoney(bp.debtAmount)}) nếu bán nhà hoặc thế chấp! Hãy cân nhắc trước khi phá sản.</div>`
+      ? `<div class="inline-warning">${svgIcon('warn', 15)} Bạn vẫn có thể xoay đủ <strong>${formatMoney(bp.maxCashIfLiquidated)}</strong> (vượt khoản nợ ${formatMoney(bp.debtAmount)}) nếu bán nhà hoặc thế chấp! Hãy cân nhắc trước khi phá sản.</div>`
       : `<div class="debt-locked-note" style="background:#fef2f2;border-color:#fca5a5;color:#991b1b;">Ngay cả khi bán nhà và thế chấp hết (${formatMoney(bp.maxCashIfLiquidated)}) vẫn không đủ trả ${formatMoney(bp.debtAmount)} (trừ khi đổi đất được hỗ trợ).</div>`;
 
     this.modalHost.innerHTML = `
@@ -3829,7 +3840,7 @@ export class HudOverlay {
             <div class="debt-parties">
               <img class="header-avatar" src="${this.avatarUris[debtorId]}" alt="${escapeHtml(bp.debtorName)}" style="border-color:${debtorCh.color};background:${debtorCh.accentColor};" />
               <div>
-                <div class="dialog-banner-eyebrow">🚨 XÁC NHẬN KHÔNG THỂ HOÀN TÁC</div>
+                <div class="dialog-banner-eyebrow">${svgIcon('alert', 15)} XÁC NHẬN KHÔNG THỂ HOÀN TÁC</div>
                 <h2 class="dialog-banner-title">Tuyên bố phá sản?</h2>
                 <div class="dialog-banner-sub">${escapeHtml(bp.debtorName)} nợ ${formatMoney(bp.debtAmount)} cho ${escapeHtml(bp.creditorName)} (${escapeHtml(bp.debtReason)})</div>
               </div>
@@ -3849,9 +3860,9 @@ export class HudOverlay {
                 <strong class="text-expense">${escapeHtml(bp.debtorName)} MẤT</strong>
                 <span>Loại khỏi ván đấu</span>
               </div>
-              <div class="summary-asset-row"><span>💵</span><span class="summary-asset-name">Tiền mặt hiện có</span><strong class="${bp.cashBefore > 0 ? 'text-expense' : ''}">${bp.cashBefore > 0 ? `-${formatMoney(bp.cashBefore)}` : '0 tr'}</strong></div>
-              <div class="summary-asset-row"><span>🏗️</span><span class="summary-asset-name">Nhà / cao ốc bị thanh lý (50%)</span><strong class="${bp.buildingRefund > 0 ? 'text-expense' : ''}">${bp.buildingRefund > 0 ? `-${formatMoney(bp.buildingRefund)}` : '0 tr'}</strong></div>
-              <div class="summary-asset-row"><span>🎫</span><span class="summary-asset-name">Thẻ thoát kẹt xe</span><strong class="${bp.jailFreeCardCount > 0 ? 'text-expense' : ''}">${bp.jailFreeCardCount > 0 ? `-${bp.jailFreeCardCount} thẻ` : '0 thẻ'}</strong></div>
+              <div class="summary-asset-row"><span>${svgIcon('money_wing', 15)}</span><span class="summary-asset-name">Tiền mặt hiện có</span><strong class="${bp.cashBefore > 0 ? 'text-expense' : ''}">${bp.cashBefore > 0 ? `-${formatMoney(bp.cashBefore)}` : '0 tr'}</strong></div>
+              <div class="summary-asset-row"><span>${svgIcon('crane', 15)}</span><span class="summary-asset-name">Nhà / cao ốc bị thanh lý (50%)</span><strong class="${bp.buildingRefund > 0 ? 'text-expense' : ''}">${bp.buildingRefund > 0 ? `-${formatMoney(bp.buildingRefund)}` : '0 tr'}</strong></div>
+              <div class="summary-asset-row"><span>${svgIcon('ticket', 15)}</span><span class="summary-asset-name">Thẻ thoát kẹt xe</span><strong class="${bp.jailFreeCardCount > 0 ? 'text-expense' : ''}">${bp.jailFreeCardCount > 0 ? `-${bp.jailFreeCardCount} thẻ` : '0 thẻ'}</strong></div>
               <div style="margin-top:4px;font-size:13px;font-weight:700;color:#1e293b;">Toàn bộ ${bp.tiles.length} ô đất:</div>
               ${tilesHtml}
             </div>
@@ -3864,14 +3875,14 @@ export class HudOverlay {
               ${
                 bp.isBankCreditor
                   ? `
-                    <div class="summary-asset-row"><span>🔨</span><span class="summary-asset-name">Đem đấu giá toàn bộ ô đất</span><strong>${bp.tiles.length} ô</strong></div>
-                    <div class="summary-asset-row"><span>🔓</span><span class="summary-asset-name">Tất cả ô được giải chấp &amp; xóa nhà</span><strong>Trống</strong></div>
-                    <div class="summary-asset-row"><span>🎫</span><span class="summary-asset-name">Thẻ thoát kẹt trả về chồng bỏ</span><strong>${bp.jailFreeCardCount} thẻ</strong></div>
+                    <div class="summary-asset-row"><span>${svgIcon('gavel', 15)}</span><span class="summary-asset-name">Đem đấu giá toàn bộ ô đất</span><strong>${bp.tiles.length} ô</strong></div>
+                    <div class="summary-asset-row"><span>${svgIcon('unlock', 15)}</span><span class="summary-asset-name">Tất cả ô được giải chấp &amp; xóa nhà</span><strong>Trống</strong></div>
+                    <div class="summary-asset-row"><span>${svgIcon('ticket', 15)}</span><span class="summary-asset-name">Thẻ thoát kẹt trả về chồng bỏ</span><strong>${bp.jailFreeCardCount} thẻ</strong></div>
                   `
                   : `
-                    <div class="summary-asset-row"><span>💵</span><span class="summary-asset-name">Tổng tiền mặt nhận (gồm thanh lý nhà)</span><strong class="${bp.totalCashLost > 0 ? 'text-income' : ''}">${bp.totalCashLost > 0 ? `+${formatMoney(bp.totalCashLost)}` : '0 tr'}</strong></div>
-                    <div class="summary-asset-row"><span>🏠</span><span class="summary-asset-name">Quyền sở hữu đất (giữ thế chấp nếu có)</span><strong>${bp.tiles.length > 0 ? `+${bp.tiles.length} ô` : '0 ô'}</strong></div>
-                    <div class="summary-asset-row"><span>🎫</span><span class="summary-asset-name">Thẻ thoát kẹt xe nhận</span><strong>${bp.jailFreeCardCount > 0 ? `+${bp.jailFreeCardCount} thẻ` : '0 thẻ'}</strong></div>
+                    <div class="summary-asset-row"><span>${svgIcon('money_wing', 15)}</span><span class="summary-asset-name">Tổng tiền mặt nhận (gồm thanh lý nhà)</span><strong class="${bp.totalCashLost > 0 ? 'text-income' : ''}">${bp.totalCashLost > 0 ? `+${formatMoney(bp.totalCashLost)}` : '0 tr'}</strong></div>
+                    <div class="summary-asset-row"><span>${svgIcon('house', 15)}</span><span class="summary-asset-name">Quyền sở hữu đất (giữ thế chấp nếu có)</span><strong>${bp.tiles.length > 0 ? `+${bp.tiles.length} ô` : '0 ô'}</strong></div>
+                    <div class="summary-asset-row"><span>${svgIcon('ticket', 15)}</span><span class="summary-asset-name">Thẻ thoát kẹt xe nhận</span><strong>${bp.jailFreeCardCount > 0 ? `+${bp.jailFreeCardCount} thẻ` : '0 thẻ'}</strong></div>
                   `
               }
             </div>
@@ -3879,7 +3890,7 @@ export class HudOverlay {
 
           <div class="modal-actions">
             <button class="btn btn-primary btn-lg" id="btn-cancel-bankrupt" type="button">← Quay lại xử lý nợ</button>
-            <button class="btn btn-danger btn-lg" id="btn-confirm-bankrupt" type="button" ${busy ? 'disabled' : ''}>🚨 Xác nhận phá sản</button>
+            <button class="btn btn-danger btn-lg" id="btn-confirm-bankrupt" type="button" ${busy ? 'disabled' : ''}>${svgIcon('alert', 15)} Xác nhận phá sản</button>
           </div>
         </div>
       </div>
@@ -3936,16 +3947,16 @@ export class HudOverlay {
         <div class="modal-backdrop hud-interactive">
           <div class="modal-card wide campaign-gameover-card">
             <div class="camp-gameover-eyebrow ${won ? 'is-win' : 'is-lose'}">
-              ${won ? '🏆 HOÀN THÀNH CHIẾN DỊCH' : '💥 THẤT BẠI CHIẾN DỊCH'} • CHƯƠNG ${cfg.chapterNumber}
+              ${won ? `${svgIcon('trophy', 15)} HOÀN THÀNH CHIẾN DỊCH` : `${svgIcon('burst', 15)} THẤT BẠI CHIẾN DỊCH`} • CHƯƠNG ${cfg.chapterNumber}
             </div>
             <h2 class="modal-title">${escapeHtml(cfg.title)}</h2>
             <p class="modal-subtitle">${escapeHtml(campaign.endReason ?? '')}</p>
 
             ${
               newlyUnlocked
-                ? `<div class="camp-unlock-banner">🔓 Đã mở khóa <strong>${escapeHtml(newlyUnlocked.title)}</strong>!</div>`
+                ? `<div class="camp-unlock-banner">${svgIcon('unlock', 15)} Đã mở khóa <strong>${escapeHtml(newlyUnlocked.title)}</strong>!</div>`
                 : won && !nextCfg
-                  ? `<div class="camp-unlock-banner is-crown">👑 Bạn đã chinh phục toàn bộ 4 chương Trùm Phố Sài Gòn!</div>`
+                  ? `<div class="camp-unlock-banner is-crown">${svgIcon('crown', 15)} Bạn đã chinh phục toàn bộ 4 chương Trùm Phố Sài Gòn!</div>`
                   : ''
             }
 
@@ -3969,7 +3980,7 @@ export class HudOverlay {
               <button class="btn btn-warning" id="btn-gameover-retry" type="button">↻ Chơi lại chương này</button>
               ${
                 nextCfg
-                  ? `<button class="btn btn-success btn-lg" id="btn-gameover-next" type="button">▶️ ${escapeHtml(nextCfg.name)} (Chương ${nextCfg.chapterNumber})</button>`
+                  ? `<button class="btn btn-success btn-lg" id="btn-gameover-next" type="button">${svgIcon('play', 15)} ${escapeHtml(nextCfg.name)} (Chương ${nextCfg.chapterNumber})</button>`
                   : ''
               }
             </div>
@@ -4005,7 +4016,7 @@ export class HudOverlay {
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
         <div class="modal-card">
-          <h2 class="modal-title">🏆 ${escapeHtml(winner.name)} chiến thắng!</h2>
+          <h2 class="modal-title">${svgIcon('trophy', 15)} ${escapeHtml(winner.name)} chiến thắng!</h2>
           <p class="modal-subtitle">Trở thành Trùm Phố Sài Gòn sau ${state.round} vòng (${state.turn} lượt)</p>
 
           <div class="ranking-list">
@@ -4121,14 +4132,14 @@ export class HudOverlay {
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
         <div class="modal-card">
-          <h2 class="modal-title">⚡ Xác nhận dùng ${escapeHtml(sk.activeName)}</h2>
+          <h2 class="modal-title">${svgIcon('bolt', 15)} Xác nhận dùng ${escapeHtml(sk.activeName)}</h2>
           <p class="modal-subtitle">
             <strong style="color:${ch.color};">${escapeHtml(player.name)}</strong> • ${escapeHtml(sk.activeDescription)}
           </p>
           ${consequenceHtml}
           <div class="modal-actions">
             <button class="btn btn-outline" id="btn-cancel-skill" type="button">Hủy</button>
-            <button class="btn btn-skill btn-lg" id="btn-confirm-skill" type="button" ${busy ? 'disabled' : ''}>⚡ Xác nhận dùng kỹ năng</button>
+            <button class="btn btn-skill btn-lg" id="btn-confirm-skill" type="button" ${busy ? 'disabled' : ''}>${svgIcon('bolt', 15)} Xác nhận dùng kỹ năng</button>
           </div>
         </div>
       </div>
@@ -4211,14 +4222,14 @@ export class HudOverlay {
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
         <div class="modal-card wide">
-          <h2 class="modal-title">🧭 Thẻ Chỉnh ±1 bước</h2>
+          <h2 class="modal-title">${svgIcon('compass', 15)} Thẻ Chỉnh ±1 bước</h2>
           <p class="modal-subtitle">
             <strong style="color:${ch.color};">${escapeHtml(player.name)}</strong> vừa đổ <strong>${pending.dice[0]} + ${pending.dice[1]} = ${pending.baseSteps}</strong> bước. Chọn điểm dừng trước khi quân cờ di chuyển!
           </p>
           <div class="tactic-options-grid">${cardsHtml}</div>
           ${
             isAiTurn
-              ? `<div class="ai-wait-banner">🤖 Đang chờ ${escapeHtml(player.name)} chọn bước đi...</div>`
+              ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Đang chờ ${escapeHtml(player.name)} chọn bước đi...</div>`
               : ''
           }
         </div>
@@ -4245,7 +4256,7 @@ export class HudOverlay {
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
         <div class="modal-card">
-          <h2 class="modal-title">🛡️ Giảm nửa tiền thuê?</h2>
+          <h2 class="modal-title">${svgIcon('shield', 15)} Giảm nửa tiền thuê?</h2>
           <p class="modal-subtitle">
             <strong style="color:${payerCh.color};">${escapeHtml(payer.name)}</strong> dừng tại <strong>${escapeHtml(tile.name)}</strong> (của ${escapeHtml(owner?.name ?? 'đối thủ')}).
           </p>
@@ -4261,9 +4272,9 @@ export class HudOverlay {
           </div>
           ${
             isAiTurn
-              ? `<div class="ai-wait-banner">🤖 Đang chờ ${escapeHtml(payer.name)} quyết định dùng thẻ...</div>`
+              ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Đang chờ ${escapeHtml(payer.name)} quyết định dùng thẻ...</div>`
               : `<div class="modal-actions">
-                  <button class="btn btn-success btn-lg" id="btn-use-half-rent" type="button" ${busy ? 'disabled' : ''}>🛡️ Dùng thẻ (trả ${pending.halfRent} tr)</button>
+                  <button class="btn btn-success btn-lg" id="btn-use-half-rent" type="button" ${busy ? 'disabled' : ''}>${svgIcon('shield', 15)} Dùng thẻ (trả ${pending.halfRent} tr)</button>
                   <button class="btn btn-outline" id="btn-pay-full-rent" type="button" ${busy ? 'disabled' : ''}>Giữ thẻ (trả đủ ${pending.fullRent} tr)</button>
                 </div>`
           }
@@ -4298,7 +4309,7 @@ export class HudOverlay {
                   (cid, idx) => `
                   <label class="tactic-replace-item ${idx === selectedReplaceIdx ? 'selected' : ''}">
                     <input type="radio" name="tactic-replace" value="${idx}" ${idx === selectedReplaceIdx ? 'checked' : ''} />
-                    <span>${TACTIC_CARDS[cid].icon} <strong>${escapeHtml(TACTIC_CARDS[cid].name)}</strong></span>
+                    <span>${iconForSymbol(TACTIC_CARDS[cid].icon, 15)} <strong>${escapeHtml(TACTIC_CARDS[cid].name)}</strong></span>
                   </label>`,
                 )
                 .join('')}
@@ -4318,7 +4329,7 @@ export class HudOverlay {
               ${busy || isAiTurn ? 'disabled' : ''}
             >
               <div class="tactic-opt-head">
-                <strong>${card.icon} ${escapeHtml(card.name)}</strong>
+                <strong>${iconForSymbol(card.icon, 18)} ${escapeHtml(card.name)}</strong>
               </div>
               <div class="tactic-opt-note">${escapeHtml(card.description)}</div>
               <div class="tactic-opt-hint">${escapeHtml(card.usageHint)}</div>
@@ -4330,7 +4341,7 @@ export class HudOverlay {
       this.modalHost.innerHTML = `
         <div class="modal-backdrop hud-interactive">
           <div class="modal-card wide">
-            <h2 class="modal-title">🃏 Chọn thẻ mưu kế</h2>
+            <h2 class="modal-title">${svgIcon('card', 15)} Chọn thẻ mưu kế</h2>
             <p class="modal-subtitle">
               <strong style="color:${ch.color};">${escapeHtml(player.name)}</strong> vừa đi qua Xuất phát! Chọn 1 trong 3 thẻ mưu kế (${player.tacticCards.length}/${TACTIC_RULES.maxCards} ô đang dùng).
             </p>
@@ -4338,7 +4349,7 @@ export class HudOverlay {
             <div class="tactic-options-grid">${optionsHtml}</div>
             ${
               isAiTurn
-                ? `<div class="ai-wait-banner">🤖 Đang chờ ${escapeHtml(player.name)} chọn thẻ mưu kế...</div>`
+                ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Đang chờ ${escapeHtml(player.name)} chọn thẻ mưu kế...</div>`
                 : `<div class="modal-actions">
                     <button class="btn btn-outline" id="btn-skip-tactic" type="button" ${busy ? 'disabled' : ''}>Bỏ qua</button>
                   </div>`
