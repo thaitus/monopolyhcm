@@ -284,9 +284,11 @@
   - **Phá sản** (`BoardScene.ts`, `controller.ts`, `hud.ts`, `styles.css`): dấu đỏ nghiêng `-12°` **`PHÁ SẢN`** dập xuống thẻ (`stampIn`), rung khung thẻ (`3px`), chân dung xám, ô đất cũ nhấp nháy đỏ (`450ms`).
   - **Chiến thắng** (`hud.ts`, `styles.css`): tia sáng xoay nhẹ (sunburst) sau chân dung người thắng, cúp nảy `Back.Out`, pháo giấy confetti từ 2 cạnh (`36` mảnh tự dọn sau `4.2s`), thêm nút **`Xem lại bàn cờ`** / **`Bảng kết quả`**.
   - **Nút `4×` và `Bỏ qua`:** tách helper thuần `getSpeedButtonStates` (`src/game/animationGuard.ts`) bảo đảm nạp file lưu có `{ speedMultiplier: 4, skipAnimations: true }` cũng không bao giờ sáng cùng lúc; bật **`Bỏ qua`** tắt toàn bộ hoạt ảnh đợt 1 & 2.
-- [ ] **Âm thanh & Nhạc nền:**
-  - Nối 5 file SFX sẵn có trong `src/assets/sounds/` (`bankrupt.wav`, `buy-property.wav`, `collect-start-money.wav`, `pay-rent.wav`, `receive-rent.wav`) vào `src/ui/audio.ts` (kèm xử lý đường dẫn Vite/public), bổ sung SFX xúc xắc / đổ đôi / xây nhà / thắng ván.
-  - Thêm nhạc nền nhẹ (bật/tắt đồng bộ với nút âm thanh).
+- [x] **Chặng 2 — Âm thanh & Nhạc nền (không sửa `src/core/`, `src/ai/`, không tải asset ngoài):**
+  - Gắn đủ 5 file WAV sẵn có trong `src/assets/sounds/` vào `src/ui/audio.ts` qua Vite import: `buy-property.wav` (mua đất / thắng đấu giá), `pay-rent.wav` (trả thuê), `receive-rent.wav` (nhận thuê), `collect-start-money.wav` (qua Xuất phát), `bankrupt.wav` (phá sản).
+  - Bổ sung 4 SFX tự tổng hợp Web Audio: xúc xắc, đổ đôi, xây nhà/cao ốc, thắng ván; thêm nhạc nền ngũ cung Sài Gòn dịu, lặp mượt, chỉ mở khóa & phát sau thao tác bấm/phím đầu tiên.
+  - Popover âm thanh từ nút loa ở header phải: tắt/bật và thanh chỉnh âm lượng riêng cho **Nhạc nền** & **Hiệu ứng (SFX)**, lưu `tpsg_audio_settings` (tương thích `tpsg_sound_muted` cũ).
+  - Chống chồng dồn âm thanh ở `2×`/`4×`/`Bỏ qua` bằng `getEffectiveSfxCooldown` + tua/chặn phát trùng mỗi khóa (`tests/audioSettings.test.ts`).
 - [ ] **Cân bằng (`npm run test:sim` & Chiến dịch):**
   - Xử lý **`fullBalanceSimulation.test.ts` đang hòa `10,50% > 10%`** (seed `20260555`) mà **không nới ngưỡng test**.
   - **Chiến dịch C4 (Trung tâm):** snowball quá nhanh (mới Vòng 7 AI Anh Bảy đã xây 9 nhà N4, Cô Sáu xây 2 nhà N8 đạt `1.990 tr` ở giới hạn `60` vòng).

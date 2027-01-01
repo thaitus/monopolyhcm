@@ -86,7 +86,16 @@ import {
 import { CARD_SLOT_RECT } from '../game/layout';
 import { getOwnedGroupSummaries, getUiPropertyGroupKey } from './layoutModels';
 import { iconForSymbol, svgIcon } from '../assets/icons';
-import { isSoundMuted, playAchievementSound, setSoundMuted } from './audio';
+import {
+  getAudioSettings,
+  isSoundMuted,
+  playAchievementSound,
+  setMusicMuted,
+  setMusicVolume,
+  setSfxMuted,
+  setSfxVolume,
+  setSoundMuted,
+} from './audio';
 import {
   getNextCampaignChapterId,
   type CampaignProgress,
@@ -222,6 +231,7 @@ export class HudOverlay {
   private rollingCashTimers = new Map<number, { rafId: number | null; guard: AnimationGuard }>();
   private gameOverReviewingBoard = false;
   private confettiCleanupTimer: number | null = null;
+  private audioPopoverOpen = false;
   private customBidAmount: number | null = null;
   private lastAuctionKey: string | null = null;
   private assetModalOpen = false;
@@ -2026,9 +2036,38 @@ export class HudOverlay {
       </div>
     `;
 
+    const audioSettings = getAudioSettings();
+    const allMuted = isSoundMuted();
+    const musicPct = Math.round(audioSettings.musicVolume * 100);
+    const sfxPct = Math.round(audioSettings.sfxVolume * 100);
+    const audioPopoverHtml = this.audioPopoverOpen
+      ? `
+        <div class="audio-popover hud-interactive" id="audio-settings-popover">
+          <div class="audio-popover-head">
+            <strong>Âm thanh</strong>
+            <button class="audio-popover-close" id="btn-close-audio-popover" type="button" aria-label="Đóng">×</button>
+          </div>
+          <div class="audio-row">
+            <button class="speed-btn ${audioSettings.musicMuted ? '' : 'active'}" id="btn-toggle-music" type="button" title="Bật/tắt nhạc nền">
+              ${audioSettings.musicMuted ? svgIcon('sound_off', 14) : svgIcon('sound_on', 14)} Nhạc nền
+            </button>
+            <input class="audio-slider" id="slider-music-vol" type="range" min="0" max="100" step="5" value="${audioSettings.musicMuted ? 0 : musicPct}" aria-label="Âm lượng nhạc nền" />
+            <span class="audio-pct" id="label-music-pct">${audioSettings.musicMuted ? 0 : musicPct}%</span>
+          </div>
+          <div class="audio-row">
+            <button class="speed-btn ${audioSettings.sfxMuted ? '' : 'active'}" id="btn-toggle-sfx" type="button" title="Bật/tắt hiệu ứng">
+              ${audioSettings.sfxMuted ? svgIcon('sound_off', 14) : svgIcon('sound_on', 14)} Hiệu ứng
+            </button>
+            <input class="audio-slider" id="slider-sfx-vol" type="range" min="0" max="100" step="5" value="${audioSettings.sfxMuted ? 0 : sfxPct}" aria-label="Âm lượng hiệu ứng" />
+            <span class="audio-pct" id="label-sfx-pct">${audioSettings.sfxMuted ? 0 : sfxPct}%</span>
+          </div>
+        </div>
+      `
+      : '';
+
     const speedStates = getSpeedButtonStates(this.lastSpeedMultiplier, this.lastSkipAnimations);
     const rightHeader = `
-      <div class="side-header hud-interactive">
+      <div class="side-header hud-interactive audio-anchor">
         <div class="game-meta-row">
           <span class="bank-pill" title="Nhà còn lại"><img class="fluent-icon" src="${HOUSE_ICON_URL}" width="20" height="20" alt="" /> ${state.bank.houses}/${GAME_RULES.bankHouses}</span>
           <span class="bank-pill bank-pill-hotel" title="Cao ốc còn lại"><img class="fluent-icon" src="${HOTEL_ICON_URL}" width="20" height="20" alt="" /> ${state.bank.hotels}/${GAME_RULES.bankHotels}</span>
@@ -2041,8 +2080,9 @@ export class HudOverlay {
             )
             .join('')}
           <button class="speed-btn speed-skip ${speedStates.skipActive ? 'active' : ''}" id="btn-toggle-skip" type="button" title="Bỏ qua hoạt ảnh xúc xắc và quân cờ">${svgIcon('skip', 15)}</button>
-          <button class="speed-btn ${isSoundMuted() ? '' : 'active'}" id="btn-toggle-mute" type="button" title="Bật/tắt âm thanh">${isSoundMuted() ? `${svgIcon('sound_off', 15)}` : `${svgIcon('sound_on', 15)}`}</button>
+          <button class="speed-btn ${allMuted ? '' : 'active'}" id="btn-toggle-mute" type="button" title="Chỉnh âm lượng nhạc & hiệu ứng">${allMuted ? `${svgIcon('sound_off', 15)}` : `${svgIcon('sound_on', 15)}`}</button>
         </div>
+        ${audioPopoverHtml}
       </div>
     `;
 
@@ -2077,11 +2117,52 @@ export class HudOverlay {
       this.callbacks.onSkipAnimationsChange(!this.lastSkipAnimations);
     });
     this.rightPlayersHost.querySelector('#btn-toggle-mute')?.addEventListener('click', () => {
-      setSoundMuted(!isSoundMuted());
+      this.audioPopoverOpen = !this.audioPopoverOpen;
       if (this.lastRenderContext) {
         const ctx = this.lastRenderContext;
         this.renderSideColumns(ctx.state, ctx.decisionPlayerId, this.lastPlayerConfigs, this.lastSpeechMap);
       }
+    });
+    this.rightPlayersHost.querySelector('#btn-close-audio-popover')?.addEventListener('click', () => {
+      this.audioPopoverOpen = false;
+      if (this.lastRenderContext) {
+        const ctx = this.lastRenderContext;
+        this.renderSideColumns(ctx.state, ctx.decisionPlayerId, this.lastPlayerConfigs, this.lastSpeechMap);
+      }
+    });
+    this.rightPlayersHost.querySelector('#btn-toggle-music')?.addEventListener('click', () => {
+      const cur = getAudioSettings();
+      setMusicMuted(!cur.musicMuted);
+      if (this.lastRenderContext) {
+        const ctx = this.lastRenderContext;
+        this.renderSideColumns(ctx.state, ctx.decisionPlayerId, this.lastPlayerConfigs, this.lastSpeechMap);
+      }
+    });
+    this.rightPlayersHost.querySelector('#btn-toggle-sfx')?.addEventListener('click', () => {
+      const cur = getAudioSettings();
+      setSfxMuted(!cur.sfxMuted);
+      if (this.lastRenderContext) {
+        const ctx = this.lastRenderContext;
+        this.renderSideColumns(ctx.state, ctx.decisionPlayerId, this.lastPlayerConfigs, this.lastSpeechMap);
+      }
+    });
+    const musicSlider = this.rightPlayersHost.querySelector<HTMLInputElement>('#slider-music-vol');
+    musicSlider?.addEventListener('input', () => {
+      const pct = Number(musicSlider.value);
+      setMusicVolume(pct / 100);
+      const lbl = this.rightPlayersHost.querySelector('#label-music-pct');
+      if (lbl) lbl.textContent = `${pct}%`;
+      const btn = this.rightPlayersHost.querySelector('#btn-toggle-music');
+      if (btn) btn.classList.toggle('active', pct > 0);
+    });
+    const sfxSlider = this.rightPlayersHost.querySelector<HTMLInputElement>('#slider-sfx-vol');
+    sfxSlider?.addEventListener('input', () => {
+      const pct = Number(sfxSlider.value);
+      setSfxVolume(pct / 100);
+      const lbl = this.rightPlayersHost.querySelector('#label-sfx-pct');
+      if (lbl) lbl.textContent = `${pct}%`;
+      const btn = this.rightPlayersHost.querySelector('#btn-toggle-sfx');
+      if (btn) btn.classList.toggle('active', pct > 0);
     });
 
     this.root.querySelectorAll<HTMLElement>('[data-prop-tile]').forEach((el) => {

@@ -5544,6 +5544,78 @@ body {
   z-index: 90;
 }
 
+/* ===== Popover điều chỉnh âm thanh (Nhạc nền & SFX riêng) ===== */
+.audio-anchor {
+  position: relative;
+}
+
+.audio-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 300px;
+  padding: 12px 14px;
+  background: var(--surface-paper);
+  border: 2.5px solid var(--ink-outline);
+  border-radius: 14px;
+  box-shadow: 0 6px 0 rgba(43, 33, 30, 0.24);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.audio-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-title);
+  font-size: 16px;
+  color: var(--ink-outline);
+  border-bottom: 1.5px dashed var(--line-soft);
+  padding-bottom: 5px;
+}
+
+.audio-popover-close {
+  background: transparent;
+  border: none;
+  font-size: 20px;
+  line-height: 1;
+  font-weight: 800;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.audio-row {
+  display: grid;
+  grid-template-columns: 108px 1fr 38px;
+  align-items: center;
+  gap: 8px;
+}
+
+.audio-row .speed-btn {
+  justify-content: center;
+  font-size: 12.5px;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+
+.audio-slider {
+  width: 100%;
+  accent-color: var(--cta-primary);
+  cursor: pointer;
+}
+
+.audio-pct {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Badge số lượng & số nhà/cao ốc rõ nét cho ô nhóm màu */
 .prop-group-swatch {
   position: relative;

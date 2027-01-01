@@ -39,6 +39,19 @@ import { BoardScene } from './BoardScene';
 import { scaleAnimationDuration } from './animationGuard';
 import { STAGE_HEIGHT, STAGE_WIDTH, computeStageFit } from './layout';
 import { shouldAutoCloseCardOnTurnChange } from '../ui/dialogModels';
+import {
+  bindAudioUnlockOnFirstGesture,
+  playBankruptSfx,
+  playBuildHouseSfx,
+  playBuyPropertySfx,
+  playCollectStartMoneySfx,
+  playDiceRollSfx,
+  playDoubleRollSfx,
+  playPayRentSfx,
+  playReceiveRentSfx,
+  playVictorySfx,
+  setAudioPlaybackOptions,
+} from '../ui/audio';
 import { readThemeTokens } from '../ui/theme';
 import {
   deleteSaveSlot,
@@ -177,6 +190,8 @@ export class GameController {
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
+    bindAudioUnlockOnFirstGesture();
+    setAudioPlaybackOptions(this.speedMultiplier, this.skipAnimations);
 
     this.renderHud();
     this.hud.showSetupModal(false);
@@ -370,6 +385,7 @@ export class GameController {
     this.hud.setPlayerCharacters(this.seatCharacters);
     this.hud.closeAllOverlaysForLoadedGame();
     this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
+    setAudioPlaybackOptions(this.speedMultiplier, this.skipAnimations);
     this.syncPlayerVisuals();
     this.scene.setSelectedTile(null);
     this.scene.syncStateImmediate(this.state);
@@ -512,12 +528,14 @@ export class GameController {
   private handleSpeedChange(speed: 1 | 2 | 4): void {
     this.speedMultiplier = speed;
     this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
+    setAudioPlaybackOptions(this.speedMultiplier, this.skipAnimations);
     this.renderHud();
   }
 
   private handleSkipAnimationsChange(skip: boolean): void {
     this.skipAnimations = skip;
     this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
+    setAudioPlaybackOptions(this.speedMultiplier, this.skipAnimations);
     this.renderHud();
   }
 
@@ -550,6 +568,7 @@ export class GameController {
     this.hud.setNewlyUnlockedChapterId(null);
     this.hud.setPlayerCharacters(this.seatCharacters);
     this.scene.setPlaybackOptions(this.speedMultiplier, this.skipAnimations);
+    setAudioPlaybackOptions(this.speedMultiplier, this.skipAnimations);
 
     this.state = createGame({
       seed: payload.seed,
@@ -803,6 +822,7 @@ export class GameController {
       }
       this.renderHud();
       this.triggerPostActionVisualEffects(prevState, this.state);
+      this.triggerPostActionAudio(prevState, this.state, playerId, action, newLogs);
       this.scheduleAiTurnIfNeeded();
       return;
     }
@@ -818,10 +838,22 @@ export class GameController {
       this.scene.setSelectedTile(null);
       this.renderHud();
 
+      if (action.type === 'roll_dice') {
+        playDiceRollSfx();
+      }
+
       if (action.type === 'choose_step_adjust') {
         await this.scene.animateMoveOnly(prevState, this.state, playerId);
       } else {
         await this.scene.animateDiceAndMove(prevState, this.state, playerId);
+      }
+
+      if (
+        action.type === 'roll_dice' &&
+        this.state.lastDice &&
+        this.state.lastDice[0] === this.state.lastDice[1]
+      ) {
+        playDoubleRollSfx();
       }
 
       if (
@@ -841,6 +873,7 @@ export class GameController {
       }
       this.renderHud();
       this.triggerPostActionVisualEffects(prevState, this.state);
+      this.triggerPostActionAudio(prevState, this.state, playerId, action, newLogs);
       this.scheduleAiTurnIfNeeded();
       return;
     }
@@ -855,7 +888,81 @@ export class GameController {
     }
     this.renderHud();
     this.triggerPostActionVisualEffects(prevState, this.state);
+    this.triggerPostActionAudio(prevState, this.state, playerId, action, newLogs);
     this.scheduleAiTurnIfNeeded();
+  }
+
+  private triggerPostActionAudio(
+    prevState: GameState,
+    nextState: GameState,
+    actorId: number,
+    action: GameAction,
+    newLogs: readonly GameState['log'][number][],
+  ): void {
+    // 1. Kết thúc ván -> phát nhạc chiến thắng
+    if (prevState.phase !== 'game_over' && nextState.phase === 'game_over') {
+      playVictorySfx();
+      return;
+    }
+
+    // 2. Phá sản
+    if (nextState.players.some((p) => !prevState.players[p.id]?.bankrupt && p.bankrupt)) {
+      playBankruptSfx();
+    }
+
+    // 3. Qua Xuất phát nhận tiền
+    if (
+      newLogs.some(
+        (e) =>
+          e.type === 'move' &&
+          e.message.includes('Xuất phát') &&
+          e.message.includes('nhận'),
+      )
+    ) {
+      playCollectStartMoneySfx();
+    }
+
+    // 4. Mua đất (mua trực tiếp hoặc thắng đấu giá)
+    let boughtAny = false;
+    for (const [tileKey, nextProp] of Object.entries(nextState.properties)) {
+      const tileIdx = Number(tileKey);
+      const prevOwner = prevState.properties[tileIdx]?.ownerId ?? null;
+      if (prevOwner === null && nextProp.ownerId !== null) {
+        boughtAny = true;
+        break;
+      }
+    }
+    if (boughtAny) {
+      playBuyPropertySfx();
+    }
+
+    // 5. Xây nhà / Cao ốc
+    if (action.type === 'build_house') {
+      const prevProp = prevState.properties[action.tileIndex];
+      const nextProp = nextState.properties[action.tileIndex];
+      const builtHotel = Boolean(!prevProp?.hasHotel && nextProp?.hasHotel);
+      const builtHouse = Boolean(!builtHotel && nextProp && prevProp && nextProp.houses > prevProp.houses);
+      if (builtHotel || builtHouse) {
+        playBuildHouseSfx(builtHotel);
+      }
+    }
+
+    // 6. Trả / nhận tiền thuê (ưu tiên góc nhìn người chơi, không chồng dồn khi AI-AI ở Bỏ qua)
+    const rentEntry = newLogs.find((e) => e.type === 'rent');
+    if (rentEntry) {
+      const ownerId =
+        rentEntry.tileIndex !== undefined ? nextState.properties[rentEntry.tileIndex]?.ownerId : null;
+      const payerIsHuman = !this.playerConfigs[actorId]?.isAi;
+      const receiverIsHuman =
+        ownerId !== null && ownerId !== undefined && !this.playerConfigs[ownerId]?.isAi;
+      if (payerIsHuman) {
+        playPayRentSfx();
+      } else if (receiverIsHuman) {
+        playReceiveRentSfx();
+      } else if (!this.skipAnimations) {
+        playPayRentSfx();
+      }
+    }
   }
 
   private triggerPostActionVisualEffects(prevState: GameState, nextState: GameState): void {
