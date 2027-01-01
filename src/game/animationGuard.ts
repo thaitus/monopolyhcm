@@ -24,6 +24,17 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** Đảm bảo nút tốc độ (1×/2×/4×) và nút Bỏ qua KHÔNG bao giờ sáng cùng lúc kể cả khi nạp file lưu. */
+export function getSpeedButtonStates(
+  speedMultiplier: AnimationSpeed,
+  skipAnimations: boolean,
+): { activeSpeed: AnimationSpeed | null; skipActive: boolean } {
+  if (skipAnimations) {
+    return { activeSpeed: null, skipActive: true };
+  }
+  return { activeSpeed: speedMultiplier, skipActive: false };
+}
+
 /** Nội suy số tiền chạy dần theo tiến độ t ∈ [0, 1]. */
 export function interpolateCashValue(from: number, to: number, t: number): number {
   const clamped = Math.max(0, Math.min(1, t));

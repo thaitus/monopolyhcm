@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   createAnimationGuard,
+  getSpeedButtonStates,
   getSpeedDivisor,
   interpolateCashValue,
   scaleAnimationDuration,
@@ -97,5 +98,12 @@ describe('Bảo vệ timeout hoạt ảnh BoardScene (tránh treo khi rAF ngừn
     expect(interpolateCashValue(1500, 1200, 1)).toBe(1200);
     expect(interpolateCashValue(1500, 1200, 1.5)).toBe(1200);
     expect(interpolateCashValue(1500, 1200, -0.2)).toBe(1500);
+  });
+
+  it('nút tốc độ (1×/2×/4×) và nút Bỏ qua không bao giờ sáng cùng lúc khi nạp file lưu', () => {
+    expect(getSpeedButtonStates(4, true)).toEqual({ activeSpeed: null, skipActive: true });
+    expect(getSpeedButtonStates(2, true)).toEqual({ activeSpeed: null, skipActive: true });
+    expect(getSpeedButtonStates(4, false)).toEqual({ activeSpeed: 4, skipActive: false });
+    expect(getSpeedButtonStates(1, false)).toEqual({ activeSpeed: 1, skipActive: false });
   });
 });

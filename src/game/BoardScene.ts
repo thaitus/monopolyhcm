@@ -531,6 +531,140 @@ export class BoardScene extends Phaser.Scene {
     );
   }
 
+  playBuyAnimation(tileIndex: number, ownerId: number): void {
+    if (this.shouldSkipAnimations()) return;
+    const rect = TILE_RECTS[tileIndex];
+    if (!rect) return;
+    const visual = this.playerVisuals.find((v) => v.playerId === ownerId);
+    const ownerColor = Phaser.Display.Color.HexStringToColor(
+      visual?.character.color ?? '#0ea5e9',
+    ).color;
+    const speed = this.speedMultiplier;
+    const sweepDur = scaleAnimationDuration(320, speed, 80);
+    const badgeHold = scaleAnimationDuration(380, speed, 80);
+    const badgeFade = scaleAnimationDuration(260, speed, 70);
+
+    // Dải màu chủ sở hữu quét ngang/dọc theo mép ô
+    const isHorizontal = rect.side === 'top' || rect.side === 'bottom';
+    const stripW = isHorizontal ? rect.w : 10;
+    const stripH = isHorizontal ? 10 : rect.h;
+    const stripX = rect.side === 'right' ? rect.x + rect.w - stripW / 2 : rect.x + stripW / 2;
+    const stripY = rect.side === 'bottom' ? rect.y + rect.h - stripH / 2 : rect.y + stripH / 2;
+
+    const sweepRect = this.add.rectangle(stripX, stripY, stripW, stripH, ownerColor, 0.92);
+    sweepRect.setDepth(17);
+    if (isHorizontal) {
+      sweepRect.setScale(0, 1);
+    } else {
+      sweepRect.setScale(1, 0);
+    }
+
+    const sweepTw = this.tweens.add({
+      targets: sweepRect,
+      scaleX: 1,
+      scaleY: 1,
+      duration: sweepDur,
+      ease: 'Cubic.Out',
+      onComplete: () => {
+        if (!guard.isFinished()) {
+          this.tweens.add({
+            targets: sweepRect,
+            alpha: 0,
+            duration: badgeFade,
+            ease: 'Cubic.In',
+          });
+        }
+      },
+    });
+
+    // Dấu mini "ĐÃ MUA" nảy nhẹ giữa ô
+    const badge = this.add
+      .text(rect.centerX, rect.centerY - 4, 'ĐÃ MUA', {
+        fontFamily: this.theme.fontTitle,
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#FFFFFF',
+        backgroundColor: visual?.character.color ?? '#0ea5e9',
+        padding: { left: 6, right: 6, top: 2, bottom: 2 },
+      })
+      .setOrigin(0.5)
+      .setScale(0.35)
+      .setResolution(TEXT_RESOLUTION)
+      .setDepth(26);
+
+    const badgeTw = this.tweens.add({
+      targets: badge,
+      scale: { from: 0.35, to: 1 },
+      duration: sweepDur,
+      ease: 'Back.Out',
+      onComplete: () => {
+        if (!guard.isFinished()) {
+          this.tweens.add({
+            targets: badge,
+            y: rect.centerY - 22,
+            alpha: 0,
+            delay: badgeHold,
+            duration: badgeFade,
+            ease: 'Cubic.In',
+          });
+        }
+      },
+    });
+
+    const totalMs = sweepDur + badgeHold + badgeFade + 200;
+    const guard = createAnimationGuard(
+      () => undefined,
+      totalMs,
+      () => {
+        sweepTw.stop();
+        badgeTw.stop();
+        sweepRect.destroy();
+        badge.destroy();
+      },
+      (cb, ms) => window.setTimeout(cb, ms),
+      (id) => window.clearTimeout(id),
+    );
+  }
+
+  playBankruptTilesFlash(prevState: GameState, bankruptPlayerId: number): void {
+    if (this.shouldSkipAnimations()) return;
+    const speed = this.speedMultiplier;
+    const dur = scaleAnimationDuration(450, speed, 100);
+    const ownedIndices = BOARD_TILES.filter(
+      (t) => prevState.properties[t.index]?.ownerId === bankruptPlayerId,
+    ).map((t) => t.index);
+    if (ownedIndices.length === 0) return;
+
+    const overlays: Phaser.GameObjects.Rectangle[] = [];
+    const tweens: Phaser.Tweens.Tween[] = [];
+    for (const idx of ownedIndices) {
+      const rect = TILE_RECTS[idx];
+      if (!rect) continue;
+      const ov = this.add.rectangle(rect.centerX, rect.centerY, rect.w - 2, rect.h - 2, 0xdc2626, 0.55);
+      ov.setDepth(22);
+      overlays.push(ov);
+      tweens.push(
+        this.tweens.add({
+          targets: ov,
+          alpha: { from: 0.65, to: 0 },
+          duration: dur,
+          ease: 'Cubic.Out',
+        }),
+      );
+    }
+
+    createAnimationGuard(
+      () => undefined,
+      dur + 180,
+      () => {
+        for (const tw of tweens) tw.stop();
+        for (const ov of overlays) ov.destroy();
+      },
+      (cb, ms) => window.setTimeout(cb, ms),
+      (id) => window.clearTimeout(id),
+    );
+  }
+
   playBuildAnimation(prevState: GameState, nextState: GameState, tileIndex: number): void {
     if (this.shouldSkipAnimations()) return;
     const tile = BOARD_TILES[tileIndex];
@@ -547,7 +681,8 @@ export class BoardScene extends Phaser.Scene {
 
     const br = rect.bandRect;
     const speed = this.speedMultiplier;
-    const dropDur = scaleAnimationDuration(builtHotel ? 500 : 350, speed, 80);
+    const mergeDur = builtHotel ? scaleAnimationDuration(220, speed, 55) : 0;
+    const dropDur = scaleAnimationDuration(builtHotel ? 340 : 350, speed, 80);
 
     let targetX = br.x + br.w / 2;
     let targetY = br.y + br.h / 2 - 2;
@@ -571,17 +706,6 @@ export class BoardScene extends Phaser.Scene {
     ) as Phaser.GameObjects.GameObject & { setVisible?: (v: boolean) => void } | undefined;
     hiddenObj?.setVisible?.(false);
 
-    const dropObj: Phaser.GameObjects.GameObject & { y: number; destroy: () => void } = builtHotel
-      ? this.textures.exists(HOTEL_TEXTURE_KEY)
-        ? this.add.image(targetX, targetY - 26, HOTEL_TEXTURE_KEY).setDisplaySize(28, 28)
-        : this.add.rectangle(targetX, targetY - 26, 22, 14, 0xdc2626).setStrokeStyle(1.5, 0xffffff, 1)
-      : this.textures.exists(HOUSE_TEXTURE_KEY)
-        ? this.add.image(targetX, targetY - 26, HOUSE_TEXTURE_KEY).setDisplaySize(17, 17)
-        : this.add.rectangle(targetX, targetY - 26, 10, 10, 0x16a34a).setStrokeStyle(1.4, 0xffffff, 1);
-
-    (dropObj as Phaser.GameObjects.Image).setDepth(25);
-    this.spawnSmokePuff(targetX, targetY + 4, builtHotel ? 8 : 6, builtHotel ? 18 : 13);
-
     // Tô sáng viền ô vừa xây đậm và giữ lâu hơn chút để người chơi nhận ra ngay
     const highlightColor = builtHotel ? 0xdc2626 : 0x16a34a;
     const highlightHold = scaleAnimationDuration(280, speed, 50);
@@ -602,30 +726,55 @@ export class BoardScene extends Phaser.Scene {
       ease: 'Cubic.In',
     });
 
-    if (builtHotel) {
-      this.cameras.main.shake(scaleAnimationDuration(120, speed, 40), 0.002);
-    }
+    const mergeHouses: (Phaser.GameObjects.GameObject & { destroy: () => void })[] = [];
+    const mergeTweens: Phaser.Tweens.Tween[] = [];
+    let dropObj: (Phaser.GameObjects.GameObject & { y: number; destroy: () => void }) | null = null;
+    let dropTw: Phaser.Tweens.Tween | null = null;
 
-    const tw = this.tweens.add({
-      targets: dropObj,
-      y: targetY,
-      duration: dropDur,
-      ease: 'Bounce.Out',
-      onComplete: () => {
-        if (hiddenObj && hiddenObj.active) {
-          hiddenObj.setVisible?.(true);
-        }
-        dropObj.destroy();
-      },
-    });
+    const launchDrop = (): void => {
+      if (guard.isFinished()) return;
+      for (const mh of mergeHouses) mh.destroy();
+      mergeHouses.length = 0;
 
-    createAnimationGuard(
+      dropObj = builtHotel
+        ? this.textures.exists(HOTEL_TEXTURE_KEY)
+          ? this.add.image(targetX, targetY - 26, HOTEL_TEXTURE_KEY).setDisplaySize(28, 28)
+          : this.add.rectangle(targetX, targetY - 26, 22, 14, 0xdc2626).setStrokeStyle(1.5, 0xffffff, 1)
+        : this.textures.exists(HOUSE_TEXTURE_KEY)
+          ? this.add.image(targetX, targetY - 26, HOUSE_TEXTURE_KEY).setDisplaySize(17, 17)
+          : this.add.rectangle(targetX, targetY - 26, 10, 10, 0x16a34a).setStrokeStyle(1.4, 0xffffff, 1);
+
+      (dropObj as Phaser.GameObjects.Image).setDepth(25);
+      this.spawnSmokePuff(targetX, targetY + 4, builtHotel ? 8 : 6, builtHotel ? 18 : 13);
+
+      if (builtHotel) {
+        this.cameras.main.shake(scaleAnimationDuration(120, speed, 40), 0.002);
+      }
+
+      dropTw = this.tweens.add({
+        targets: dropObj,
+        y: targetY,
+        duration: dropDur,
+        ease: 'Bounce.Out',
+        onComplete: () => {
+          if (hiddenObj && hiddenObj.active) {
+            hiddenObj.setVisible?.(true);
+          }
+          dropObj?.destroy();
+          dropObj = null;
+        },
+      });
+    };
+
+    const guard = createAnimationGuard(
       () => undefined,
-      Math.max(dropDur, highlightHold + highlightDur) + 260,
+      Math.max(mergeDur + dropDur, highlightHold + highlightDur) + 280,
       () => {
-        tw.stop();
+        for (const mt of mergeTweens) mt.stop();
+        for (const mh of mergeHouses) mh.destroy();
+        dropTw?.stop();
         glowTw.stop();
-        dropObj.destroy();
+        dropObj?.destroy();
         tileGlow.destroy();
         if (hiddenObj && hiddenObj.active) {
           hiddenObj.setVisible?.(true);
@@ -634,6 +783,37 @@ export class BoardScene extends Phaser.Scene {
       (cb, ms) => window.setTimeout(cb, ms),
       (id) => window.clearTimeout(id),
     );
+
+    // Khi nâng cao ốc: 4 nhà gom vào giữa rồi mới bùng thành cao ốc đỏ
+    if (builtHotel) {
+      const hasWebp = this.textures.exists(HOUSE_TEXTURE_KEY);
+      for (let h = 0; h < 4; h += 1) {
+        const pos = this.getHouseSlotPosition(rect, 4, h);
+        if (!pos) continue;
+        const houseObj = hasWebp
+          ? this.add.image(pos.x, pos.y - 1, HOUSE_TEXTURE_KEY).setDisplaySize(17, 17)
+          : this.add.rectangle(pos.x, pos.y - 1, 10, 10, 0x16a34a).setStrokeStyle(1.4, 0xffffff, 1);
+        (houseObj as Phaser.GameObjects.Image).setDepth(24);
+        mergeHouses.push(houseObj);
+        mergeTweens.push(
+          this.tweens.add({
+            targets: houseObj,
+            x: targetX,
+            y: targetY,
+            scale: 0.55,
+            alpha: 0.45,
+            duration: mergeDur,
+            ease: 'Cubic.In',
+            onComplete: h === 0 ? () => launchDrop() : undefined,
+          }),
+        );
+      }
+      if (mergeHouses.length === 0) {
+        launchDrop();
+      }
+    } else {
+      launchDrop();
+    }
   }
 
   async animateDiceAndMove(

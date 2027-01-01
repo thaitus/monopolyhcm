@@ -105,6 +105,7 @@ import {
 } from './dialogModels';
 import {
   createAnimationGuard,
+  getSpeedButtonStates,
   interpolateCashValue,
   scaleAnimationDuration,
   type AnimationGuard,
@@ -219,6 +220,8 @@ export class HudOverlay {
   private lastTurnForFloatingCash = -1;
   private cashAnimGen = 0;
   private rollingCashTimers = new Map<number, { rafId: number | null; guard: AnimationGuard }>();
+  private gameOverReviewingBoard = false;
+  private confettiCleanupTimer: number | null = null;
   private customBidAmount: number | null = null;
   private lastAuctionKey: string | null = null;
   private assetModalOpen = false;
@@ -334,6 +337,8 @@ export class HudOverlay {
     this.lastLogLength = -1;
     this.lastCashByPlayer = null;
     this.lastTurnForFloatingCash = -1;
+    this.gameOverReviewingBoard = false;
+    this.clearVictoryConfetti();
     this.clearRollingCashTimers();
     this.logPopoverOpen = false;
     this.logUnreadCount = 0;
@@ -2021,6 +2026,7 @@ export class HudOverlay {
       </div>
     `;
 
+    const speedStates = getSpeedButtonStates(this.lastSpeedMultiplier, this.lastSkipAnimations);
     const rightHeader = `
       <div class="side-header hud-interactive">
         <div class="game-meta-row">
@@ -2031,10 +2037,10 @@ export class HudOverlay {
           ${([1, 2, 4] as const)
             .map(
               (s) =>
-                `<button class="speed-btn ${this.lastSpeedMultiplier === s && !this.lastSkipAnimations ? 'active' : ''}" data-speed="${s}" type="button">${s}×</button>`,
+                `<button class="speed-btn ${speedStates.activeSpeed === s ? 'active' : ''}" data-speed="${s}" type="button">${s}×</button>`,
             )
             .join('')}
-          <button class="speed-btn speed-skip ${this.lastSkipAnimations ? 'active' : ''}" id="btn-toggle-skip" type="button" title="Bỏ qua hoạt ảnh xúc xắc và quân cờ">${svgIcon('skip', 15)}</button>
+          <button class="speed-btn speed-skip ${speedStates.skipActive ? 'active' : ''}" id="btn-toggle-skip" type="button" title="Bỏ qua hoạt ảnh xúc xắc và quân cờ">${svgIcon('skip', 15)}</button>
           <button class="speed-btn ${isSoundMuted() ? '' : 'active'}" id="btn-toggle-mute" type="button" title="Bật/tắt âm thanh">${isSoundMuted() ? `${svgIcon('sound_off', 15)}` : `${svgIcon('sound_on', 15)}`}</button>
         </div>
       </div>
@@ -2263,7 +2269,8 @@ export class HudOverlay {
       : '';
 
     return `
-      <div class="player-card player-card-visual hud-interactive ${isActive ? 'active' : ''} ${player.bankrupt ? 'bankrupt' : ''}" title="${escapeHtml(tile.name)}">
+      <div class="player-card player-card-visual hud-interactive ${isActive ? 'active' : ''} ${player.bankrupt ? 'bankrupt' : ''}" data-player-card="${player.id}" title="${escapeHtml(tile.name)}">
+        ${player.bankrupt ? '<div class="bankrupt-stamp" aria-hidden="true">PHÁ SẢN</div>' : ''}
         <div class="player-top">
           <div class="player-avatar" style="border-color:${ch.color};background:${ch.accentColor};">
             <img src="${avatarSrc}" alt="${escapeHtml(player.name)}" />
@@ -4402,7 +4409,91 @@ export class HudOverlay {
     });
   }
 
+  flashPlayerCardBuy(playerId: number): void {
+    if (this.lastSkipAnimations) return;
+    const card = this.root.querySelector<HTMLElement>(`[data-player-card="${playerId}"]`);
+    if (!card) return;
+    const color = this.characters[playerId]?.color ?? '#1B85C9';
+    card.style.setProperty('--buy-flash-color', color);
+    card.classList.remove('is-buy-flash');
+    void card.offsetWidth;
+    card.classList.add('is-buy-flash');
+    window.setTimeout(() => {
+      card.classList.remove('is-buy-flash');
+    }, scaleAnimationDuration(420, this.lastSpeedMultiplier, 120));
+  }
+
+  triggerBankruptStamp(playerId: number): void {
+    if (this.lastSkipAnimations) return;
+    const card = this.root.querySelector<HTMLElement>(`[data-player-card="${playerId}"]`);
+    if (!card) return;
+    card.classList.remove('is-bankrupt-anim');
+    void card.offsetWidth;
+    card.classList.add('is-bankrupt-anim');
+    window.setTimeout(() => {
+      card.classList.remove('is-bankrupt-anim');
+    }, scaleAnimationDuration(700, this.lastSpeedMultiplier, 180));
+  }
+
+  private clearVictoryConfetti(): void {
+    if (this.confettiCleanupTimer !== null) {
+      window.clearTimeout(this.confettiCleanupTimer);
+      this.confettiCleanupTimer = null;
+    }
+    this.root.querySelector('.victory-confetti-layer')?.remove();
+  }
+
+  private spawnVictoryConfetti(): void {
+    this.clearVictoryConfetti();
+    if (this.lastSkipAnimations) return;
+    const layer = document.createElement('div');
+    layer.className = 'victory-confetti-layer';
+    const colors = ['#1B85C9', '#D9468F', '#1F9D63', '#E66D1F', '#F2A900'];
+    const total = 36;
+    for (let i = 0; i < total; i += 1) {
+      const piece = document.createElement('span');
+      piece.className = 'victory-confetti-piece';
+      const fromLeft = i % 2 === 0;
+      const startX = fromLeft ? 10 + Math.random() * 14 : 76 + Math.random() * 14;
+      const driftX = (fromLeft ? 1 : -1) * (80 + Math.random() * 260);
+      const peakY = -(180 + Math.random() * 240);
+      const fallY = 480 + Math.random() * 260;
+      const rot = (Math.random() - 0.5) * 720;
+      const dur = 2400 + Math.random() * 1200;
+      const delay = Math.random() * 450;
+      piece.style.left = `${startX}%`;
+      piece.style.top = '58%';
+      piece.style.background = colors[i % colors.length];
+      piece.style.setProperty('--cx', `${driftX.toFixed(0)}px`);
+      piece.style.setProperty('--cy-peak', `${peakY.toFixed(0)}px`);
+      piece.style.setProperty('--cy-end', `${fallY.toFixed(0)}px`);
+      piece.style.setProperty('--crot', `${rot.toFixed(0)}deg`);
+      piece.style.animationDuration = `${dur.toFixed(0)}ms`;
+      piece.style.animationDelay = `${delay.toFixed(0)}ms`;
+      layer.appendChild(piece);
+    }
+    this.root.appendChild(layer);
+    this.confettiCleanupTimer = window.setTimeout(() => {
+      this.clearVictoryConfetti();
+    }, 4200);
+  }
+
   private renderGameOverModal(state: GameState): void {
+    if (this.gameOverReviewingBoard) {
+      this.clearVictoryConfetti();
+      this.modalHost.innerHTML = `
+        <button class="btn btn-warning btn-lg review-board-fab hud-interactive" id="btn-reopen-gameover" type="button">
+          ${svgIcon('trophy', 15)} Bảng kết quả
+        </button>
+      `;
+      this.modalHost.querySelector('#btn-reopen-gameover')?.addEventListener('click', () => {
+        this.gameOverReviewingBoard = false;
+        this.modalRenderSignature = '';
+        this.renderGameOverModal(state);
+      });
+      return;
+    }
+
     const campaign = state.campaign;
     const getWorth = (pid: number) => getDisplayNetWorth(state, pid);
 
@@ -4411,6 +4502,8 @@ export class HudOverlay {
       return getWorth(b.id) - getWorth(a.id);
     });
     const winner = state.players.find((p) => p.id === state.winnerId) ?? ranked[0];
+    const winnerChar = this.characters[winner.id] ?? this.characters[0];
+    const winnerPortrait = this.avatarUris[winner.id] ?? '';
 
     if (campaign) {
       const cfg = CAMPAIGN_CHAPTERS[campaign.chapterId];
@@ -4439,9 +4532,10 @@ export class HudOverlay {
 
       this.modalHost.innerHTML = `
         <div class="modal-backdrop hud-interactive">
-          <div class="modal-card wide campaign-gameover-card">
+          <div class="modal-card wide campaign-gameover-card victory-modal-card ${won && !this.lastSkipAnimations ? 'is-celebrating' : ''}">
+            ${won && !this.lastSkipAnimations ? '<div class="victory-sunburst" aria-hidden="true"></div>' : ''}
             <div class="camp-gameover-eyebrow ${won ? 'is-win' : 'is-lose'}">
-              ${won ? `${svgIcon('trophy', 15)} HOÀN THÀNH CHIẾN DỊCH` : `${svgIcon('burst', 15)} THẤT BẠI CHIẾN DỊCH`} • CHƯƠNG ${cfg.chapterNumber}
+              ${won ? `<span class="${this.lastSkipAnimations ? '' : 'victory-trophy-bounce'}">${svgIcon('trophy', 15)}</span> HOÀN THÀNH CHIẾN DỊCH` : `${svgIcon('burst', 15)} THẤT BẠI CHIẾN DỊCH`} • CHƯƠNG ${cfg.chapterNumber}
             </div>
             <h2 class="modal-title">${escapeHtml(cfg.title)}</h2>
             <p class="modal-subtitle">${escapeHtml(campaign.endReason ?? '')}</p>
@@ -4470,6 +4564,7 @@ export class HudOverlay {
             </div>
 
             <div class="modal-actions">
+              <button class="btn btn-outline" id="btn-gameover-review" type="button">Xem lại bàn cờ</button>
               <button class="btn btn-outline" id="btn-gameover-menu" type="button">Về chọn chế độ / chương</button>
               <button class="btn btn-warning" id="btn-gameover-retry" type="button">↻ Chơi lại chương này</button>
               ${
@@ -4482,7 +4577,11 @@ export class HudOverlay {
         </div>
       `;
 
+      if (won) this.spawnVictoryConfetti();
+
       const startChapterWithIntro = (cid: CampaignChapterId) => {
+        this.clearVictoryConfetti();
+        this.gameOverReviewingBoard = false;
         this.setupMode = 'campaign';
         this.setupSelectedChapterId = cid;
         this.setupSeed = Math.floor(100000 + Math.random() * 899999);
@@ -4494,7 +4593,13 @@ export class HudOverlay {
         this.renderIntroDialogueModal();
       };
 
+      this.modalHost.querySelector('#btn-gameover-review')?.addEventListener('click', () => {
+        this.gameOverReviewingBoard = true;
+        this.renderGameOverModal(state);
+      });
       this.modalHost.querySelector('#btn-gameover-menu')?.addEventListener('click', () => {
+        this.clearVictoryConfetti();
+        this.gameOverReviewingBoard = false;
         this.setupMode = 'campaign';
         this.callbacks.onNewGameRequest();
       });
@@ -4509,8 +4614,13 @@ export class HudOverlay {
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
-        <div class="modal-card">
-          <h2 class="modal-title">${svgIcon('trophy', 15)} ${escapeHtml(winner.name)} chiến thắng!</h2>
+        <div class="modal-card victory-modal-card ${!this.lastSkipAnimations ? 'is-celebrating' : ''}">
+          ${!this.lastSkipAnimations ? '<div class="victory-sunburst" aria-hidden="true"></div>' : ''}
+          <div class="victory-podium">
+            <img class="victory-avatar" src="${winnerPortrait}" alt="${escapeHtml(winner.name)}" style="border-color:${winnerChar?.color ?? '#F2A900'};background:${winnerChar?.accentColor ?? '#FFF3C4'};" />
+            <div class="victory-trophy-badge ${this.lastSkipAnimations ? '' : 'victory-trophy-bounce'}">${svgIcon('trophy', 20)}</div>
+          </div>
+          <h2 class="modal-title">${escapeHtml(winner.name)} chiến thắng!</h2>
           <p class="modal-subtitle">Trở thành Trùm Phố Sài Gòn sau ${state.round} vòng (${state.turn} lượt)</p>
 
           <div class="ranking-list">
@@ -4527,13 +4637,22 @@ export class HudOverlay {
           </div>
 
           <div class="modal-actions">
+            <button class="btn btn-outline" id="btn-gameover-review" type="button">Xem lại bàn cờ</button>
             <button class="btn btn-success btn-lg" id="btn-gameover-new" type="button">Chơi ván mới</button>
           </div>
         </div>
       </div>
     `;
 
+    this.spawnVictoryConfetti();
+
+    this.modalHost.querySelector('#btn-gameover-review')?.addEventListener('click', () => {
+      this.gameOverReviewingBoard = true;
+      this.renderGameOverModal(state);
+    });
     this.modalHost.querySelector('#btn-gameover-new')?.addEventListener('click', () => {
+      this.clearVictoryConfetti();
+      this.gameOverReviewingBoard = false;
       this.callbacks.onNewGameRequest();
     });
   }

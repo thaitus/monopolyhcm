@@ -269,29 +269,27 @@
   - **Kiểm tra:** `npm run test:run` đạt **`22/22` file (`131/131` test)**; `npm run build` đạt (`0` lỗi).
 
 ## Việc còn lại của Giai đoạn 6 & 7 để đạt bản demo `v0.8`
-### Giai đoạn 6 (đã làm xong cả 3 mục cuối — chờ duyệt commit Mục 3 & xử lý timeout `campaignSimulation` ở Vitest)
-- [x] **Mục 1 (`9842383`):** Kiểm tra xuất/nhập file lưu & tải lại giữa ván khi bật đủ 3 tính năng (kỹ năng, sự kiện, thẻ mưu kế) + thành tích (`tests/saveLoad.test.ts` **7/7**, `test:run` **22/22, 132/132**, `build` sạch).
+### Giai đoạn 6 (ĐÃ HOÀN TẤT — commit `a093c4a`)
+- [x] **Mục 1 (`9842383`):** Kiểm tra xuất/nhập file lưu & tải lại giữa ván khi bật đủ 3 tính năng (kỹ năng, sự kiện, thẻ mưu kế) + thành tích (`tests/saveLoad.test.ts` **7/7**).
 - [x] **Mục 2 (đã chơi thử trình duyệt `1920×1080`, `4×` + `Bỏ qua`, `0` lỗi console, `0` lỗi chặn game):**
-  - **C2 — Chợ Lớn (`c2_cholon.json`):** chơi tới Vòng `7/85`, mục tiêu/luật riêng đúng (`4.000 tr`, `N4` hoặc `≥3 Bến/Ga`, chỉ Kỹ năng), lưu/tải **Ô lưu 1** khôi phục chính xác trạng thái Vòng 7 (`754 tr`, `1.454 tr`, 3 ô). Nhận xét Giai đoạn 7: nhịp vừa phải, 85 vòng đủ rộng, đấu giá AI đầu ván dày nhưng không kẹt.
-  - **C3 — Bờ sông Sài Gòn (`c3_riverside.json`):** chơi tới Vòng `7/85`, mục tiêu đúng (`5.000 tr`, `≥1 Cao ốc`), sự kiện báo trước Vòng 3 → diễn ra Vòng 4–5 (chu kỳ 4 vòng) → báo trước Vòng 7. Banner `.event-banner` (`y=214.67..248`) cách `.campaign-objective-bar.has-event-banner` (`y=256..290.67`) đúng `8px`, **không đè nhau**. Nhận xét Giai đoạn 7: cần cân nhắc hiển thị rõ chữ `"SẮP TỚI"`/`"ĐANG DIỄN RA"` nếu muốn trực quan hơn thay vì chỉ đổi màu nền; độ khó vừa phải nhưng đòi hỏi gom nhóm sớm lên Cao ốc.
-  - **C4 — Trung tâm (`c4_downtown.json`):** chơi tới Vòng `7/60`, mục tiêu đúng (`5.500 tr`, `Hạng 1` khi hết vòng — cập nhật động `#1→#3→#2`), cả 4 người có sẵn 1 Thẻ mưu kế (`defer_debt`), modal `Chỉnh ±1 bước` mượt. Nhận xét Giai đoạn 7: **nhịp rất gắt / snowball nhanh** (mới Vòng 7 AI Anh Bảy đã xây 9 nhà N4, Cô Sáu xây 2 nhà N8 đạt `1.990 tr` tài sản) — cần theo dõi lại độ khó / số vòng `60` khi cân bằng Giai đoạn 7.
-  - Xác nhận thêm nút `Lưu / Tải & Nhập file`, nút `← Quay lại tạo ván`, nút `Thành tích & Quân cờ`, nút `Đóng` đều hoạt động đúng.
-- [ ] **Mục 3 (đã sửa xong, `build` đạt `0` lỗi, chờ duyệt commit do lỗi hạ tầng Vitest `onTaskUpdate`):**
-  - Dọn thuật ngữ kỹ thuật trên UI (`src/ui/hud.ts`): `Mã ngẫu nhiên Seed`/`Đổi seed` → `Mã ván đấu`/`Đổi mã`; bỏ `PRNG` và `(.json)` ở modal *Lưu & Tải*.
-  - Đồng bộ font (`Baloo 2`/`Be Vietnam Pro`) & viền `#2B211E` giấy ấm cho *Setup*, *Chiến dịch*, và giữ nền tối `#16202C` + viền vàng `#F2A900` cho *Thành tích* (`src/ui/styles.css`).
-  - **Ghi chú lỗi hạ tầng test (`exit 1` ở `npm run test:run`):** cả **`22/22` file (`132/132` test) đều passed** (C1 `63.8%`, C2 `38.4%`, C3 `30.6%`, C4 `19.0%`), nhưng `tests/campaignSimulation.test.ts` chạy `60.92s` (đã qua mốc `60s` RPC `onTaskUpdate` mặc định của Vitest) khiến exit code = `1` sau 2 lần chạy. Đề xuất chuyển `tests/campaignSimulation.test.ts` sang `npm run test:sim` hoặc chia lô như `fullBalanceSimulation.test.ts` (chưa tự sửa vì ngoài phạm vi).
+  - **C2 — Chợ Lớn (`c2_cholon.json`):** chơi tới Vòng `7/85`, lưu/tải **Ô lưu 1** khôi phục chính xác trạng thái.
+  - **C3 — Bờ sông Sài Gòn (`c3_riverside.json`):** chơi tới Vòng `7/85`, chu kỳ sự kiện 4 vòng đúng, banner cách thanh mục tiêu `8px` không đè.
+  - **C4 — Trung tâm (`c4_downtown.json`):** chơi tới Vòng `7/60`, cả 4 người có sẵn 1 Thẻ mưu kế, cập nhật thứ hạng động `#1→#3→#2`.
+- [x] **Mục 3 (`a093c4a`):** Dọn thuật ngữ kỹ thuật (`PRNG`, `(.json)`, `Seed`), đồng bộ font/viền *Setup*, *Chiến dịch*, *Thành tích* (`#16202C` + viền vàng `#F2A900`); chuyển `tests/campaignSimulation.test.ts` sang `npm run test:sim` (giữ nguyên toàn bộ ngưỡng). Kiểm tra trực quan 4 màn hình `1920×1080` (`0` lỗi console); `test:run` **`21/21` (`128/128`, exit 0)**; `build` đạt; `test:sim` `campaignSimulation` **4/4** đạt (`63.8% / 38.4% / 30.6% / 19.0%`).
 
 ### Giai đoạn 7 (Hoạt ảnh đợt 2, Âm thanh, Cân bằng, Sửa lỗi)
-- [ ] **Đợt hoạt ảnh 2** (`docs/REDESIGN.md` mục 4):
-  - Mua đất: dải màu chủ sở hữu quét ngang + dấu `"ĐÃ MUA"` nảy nhẹ.
-  - Nâng cao ốc: 4 nhà gom vào giữa rồi bùng thành cao ốc đỏ.
-  - Phá sản: con dấu đỏ nghiêng `-12°` **`PHÁ SẢN`** dập xuống thẻ + rung khung + xám hóa chân dung.
-  - Chiến thắng: bục vinh quang comic + confetti + tia sáng xoay nhẹ (nút *Chơi ván mới* / *Xem lại bàn cờ*).
+- [x] **Chặng 1 — Đợt hoạt ảnh 2 & sửa nút `4×`/`Bỏ qua` (không sửa `src/core/`, `src/ai/`):**
+  - **Mua đất** (`BoardScene.ts`, `controller.ts`, `hud.ts`, `styles.css`): dải màu chủ sở hữu quét ngang/dọc theo mép ô (`320ms`), dấu mini **`ĐÃ MUA`** nảy `Back.Out`, thẻ nhân vật nháy viền màu (`is-buy-flash`).
+  - **Nâng cao ốc** (`BoardScene.ts`): 4 nhà xanh gom vào tâm dải màu (`220ms`) rồi bùng thành cao ốc đỏ rơi `Bounce.Out` kèm 8 vòng khói + viền sáng đỏ + rung nhẹ màn hình (`120ms, 0.002`).
+  - **Phá sản** (`BoardScene.ts`, `controller.ts`, `hud.ts`, `styles.css`): dấu đỏ nghiêng `-12°` **`PHÁ SẢN`** dập xuống thẻ (`stampIn`), rung khung thẻ (`3px`), chân dung xám, ô đất cũ nhấp nháy đỏ (`450ms`).
+  - **Chiến thắng** (`hud.ts`, `styles.css`): tia sáng xoay nhẹ (sunburst) sau chân dung người thắng, cúp nảy `Back.Out`, pháo giấy confetti từ 2 cạnh (`36` mảnh tự dọn sau `4.2s`), thêm nút **`Xem lại bàn cờ`** / **`Bảng kết quả`**.
+  - **Nút `4×` và `Bỏ qua`:** tách helper thuần `getSpeedButtonStates` (`src/game/animationGuard.ts`) bảo đảm nạp file lưu có `{ speedMultiplier: 4, skipAnimations: true }` cũng không bao giờ sáng cùng lúc; bật **`Bỏ qua`** tắt toàn bộ hoạt ảnh đợt 1 & 2.
 - [ ] **Âm thanh & Nhạc nền:**
   - Nối 5 file SFX sẵn có trong `src/assets/sounds/` (`bankrupt.wav`, `buy-property.wav`, `collect-start-money.wav`, `pay-rent.wav`, `receive-rent.wav`) vào `src/ui/audio.ts` (kèm xử lý đường dẫn Vite/public), bổ sung SFX xúc xắc / đổ đôi / xây nhà / thắng ván.
   - Thêm nhạc nền nhẹ (bật/tắt đồng bộ với nút âm thanh).
-- [ ] **Cân bằng (`npm run test:sim`):**
+- [ ] **Cân bằng (`npm run test:sim` & Chiến dịch):**
   - Xử lý **`fullBalanceSimulation.test.ts` đang hòa `10,50% > 10%`** (seed `20260555`) mà **không nới ngưỡng test**.
-  - Rà lại mục tiêu & số vòng Chiến dịch C1–C4 sau khi chơi thật.
+  - **Chiến dịch C4 (Trung tâm):** snowball quá nhanh (mới Vòng 7 AI Anh Bảy đã xây 9 nhà N4, Cô Sáu xây 2 nhà N8 đạt `1.990 tr` ở giới hạn `60` vòng).
+  - **Chiến dịch C3 (Bờ sông Sài Gòn):** cần thêm nhãn chữ rõ ràng cho sự kiện báo trước / đang diễn ra (hiện mới chỉ phân biệt bằng màu nền + đồng hồ cát).
 - [ ] **Làm gọn UX các modal chính** theo `docs/REDESIGN.md`: *Đấu giá*, *Chọn thẻ mưu kế* (3 lá bài comic), *Xử lý khoản nợ* (thanh tiến độ trả nợ), *Đề nghị đổi đất*, *Thế chấp & Quản lý tài sản*.
 - [ ] **Chốt bản demo `v0.8`:** chạy sạch `npm run test:run`, `npm run test:sim` (5/5 đạt), `npm run build`; chơi thử trọn vẹn ở `1920×1080` (`0` lỗi console); cập nhật version `0.8.0` trong `package.json` và commit.

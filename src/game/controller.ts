@@ -802,6 +802,7 @@ export class GameController {
         this.showCardToast(this.state.lastDrawnCardId);
       }
       this.renderHud();
+      this.triggerPostActionVisualEffects(prevState, this.state);
       this.scheduleAiTurnIfNeeded();
       return;
     }
@@ -839,6 +840,7 @@ export class GameController {
         this.showCardToast(this.state.lastDrawnCardId);
       }
       this.renderHud();
+      this.triggerPostActionVisualEffects(prevState, this.state);
       this.scheduleAiTurnIfNeeded();
       return;
     }
@@ -852,7 +854,26 @@ export class GameController {
       this.scene.playBuildAnimation(prevState, this.state, action.tileIndex);
     }
     this.renderHud();
+    this.triggerPostActionVisualEffects(prevState, this.state);
     this.scheduleAiTurnIfNeeded();
+  }
+
+  private triggerPostActionVisualEffects(prevState: GameState, nextState: GameState): void {
+    if (this.skipAnimations) return;
+    for (const [tileKey, nextProp] of Object.entries(nextState.properties)) {
+      const tileIdx = Number(tileKey);
+      const prevOwner = prevState.properties[tileIdx]?.ownerId ?? null;
+      if (prevOwner === null && nextProp.ownerId !== null) {
+        this.scene.playBuyAnimation(tileIdx, nextProp.ownerId);
+        this.hud.flashPlayerCardBuy(nextProp.ownerId);
+      }
+    }
+    for (const p of nextState.players) {
+      if (!prevState.players[p.id]?.bankrupt && p.bankrupt) {
+        this.scene.playBankruptTilesFlash(prevState, p.id);
+        this.hud.triggerBankruptStamp(p.id);
+      }
+    }
   }
 
   private renderHud(): void {
