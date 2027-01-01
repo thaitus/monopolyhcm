@@ -269,10 +269,17 @@
   - **Kiểm tra:** `npm run test:run` đạt **`22/22` file (`131/131` test)**; `npm run build` đạt (`0` lỗi).
 
 ## Việc còn lại của Giai đoạn 6 & 7 để đạt bản demo `v0.8`
-### Giai đoạn 6 (đã xong 6A, 6B, 6C — còn kiểm tra & hoàn thiện nhẹ)
-- [ ] Chơi thử thực tế **Chiến dịch Chương 2, 3, 4** trên trình duyệt (hiện mới chơi hết C1; C2–C4 mới chạy mô phỏng 500 ván).
-- [ ] Rà soát & bỏ thuật ngữ kỹ thuật còn sót trên UI phụ (nếu có, vd. `PRNG`, `(.json)` trong *Lưu & Tải*); đồng bộ font/viền cho màn *Setup*, *Chiến dịch*, *Thành tích* theo `docs/REDESIGN.md`.
-- [ ] Kiểm tra hồi quy xuất/nhập file lưu & tải lại giữa ván khi bật đủ 3 tính năng mới + thành tích.
+### Giai đoạn 6 (đã làm xong cả 3 mục cuối — chờ duyệt commit Mục 3 & xử lý timeout `campaignSimulation` ở Vitest)
+- [x] **Mục 1 (`9842383`):** Kiểm tra xuất/nhập file lưu & tải lại giữa ván khi bật đủ 3 tính năng (kỹ năng, sự kiện, thẻ mưu kế) + thành tích (`tests/saveLoad.test.ts` **7/7**, `test:run` **22/22, 132/132**, `build` sạch).
+- [x] **Mục 2 (đã chơi thử trình duyệt `1920×1080`, `4×` + `Bỏ qua`, `0` lỗi console, `0` lỗi chặn game):**
+  - **C2 — Chợ Lớn (`c2_cholon.json`):** chơi tới Vòng `7/85`, mục tiêu/luật riêng đúng (`4.000 tr`, `N4` hoặc `≥3 Bến/Ga`, chỉ Kỹ năng), lưu/tải **Ô lưu 1** khôi phục chính xác trạng thái Vòng 7 (`754 tr`, `1.454 tr`, 3 ô). Nhận xét Giai đoạn 7: nhịp vừa phải, 85 vòng đủ rộng, đấu giá AI đầu ván dày nhưng không kẹt.
+  - **C3 — Bờ sông Sài Gòn (`c3_riverside.json`):** chơi tới Vòng `7/85`, mục tiêu đúng (`5.000 tr`, `≥1 Cao ốc`), sự kiện báo trước Vòng 3 → diễn ra Vòng 4–5 (chu kỳ 4 vòng) → báo trước Vòng 7. Banner `.event-banner` (`y=214.67..248`) cách `.campaign-objective-bar.has-event-banner` (`y=256..290.67`) đúng `8px`, **không đè nhau**. Nhận xét Giai đoạn 7: cần cân nhắc hiển thị rõ chữ `"SẮP TỚI"`/`"ĐANG DIỄN RA"` nếu muốn trực quan hơn thay vì chỉ đổi màu nền; độ khó vừa phải nhưng đòi hỏi gom nhóm sớm lên Cao ốc.
+  - **C4 — Trung tâm (`c4_downtown.json`):** chơi tới Vòng `7/60`, mục tiêu đúng (`5.500 tr`, `Hạng 1` khi hết vòng — cập nhật động `#1→#3→#2`), cả 4 người có sẵn 1 Thẻ mưu kế (`defer_debt`), modal `Chỉnh ±1 bước` mượt. Nhận xét Giai đoạn 7: **nhịp rất gắt / snowball nhanh** (mới Vòng 7 AI Anh Bảy đã xây 9 nhà N4, Cô Sáu xây 2 nhà N8 đạt `1.990 tr` tài sản) — cần theo dõi lại độ khó / số vòng `60` khi cân bằng Giai đoạn 7.
+  - Xác nhận thêm nút `Lưu / Tải & Nhập file`, nút `← Quay lại tạo ván`, nút `Thành tích & Quân cờ`, nút `Đóng` đều hoạt động đúng.
+- [ ] **Mục 3 (đã sửa xong, `build` đạt `0` lỗi, chờ duyệt commit do lỗi hạ tầng Vitest `onTaskUpdate`):**
+  - Dọn thuật ngữ kỹ thuật trên UI (`src/ui/hud.ts`): `Mã ngẫu nhiên Seed`/`Đổi seed` → `Mã ván đấu`/`Đổi mã`; bỏ `PRNG` và `(.json)` ở modal *Lưu & Tải*.
+  - Đồng bộ font (`Baloo 2`/`Be Vietnam Pro`) & viền `#2B211E` giấy ấm cho *Setup*, *Chiến dịch*, và giữ nền tối `#16202C` + viền vàng `#F2A900` cho *Thành tích* (`src/ui/styles.css`).
+  - **Ghi chú lỗi hạ tầng test (`exit 1` ở `npm run test:run`):** cả **`22/22` file (`132/132` test) đều passed** (C1 `63.8%`, C2 `38.4%`, C3 `30.6%`, C4 `19.0%`), nhưng `tests/campaignSimulation.test.ts` chạy `60.92s` (đã qua mốc `60s` RPC `onTaskUpdate` mặc định của Vitest) khiến exit code = `1` sau 2 lần chạy. Đề xuất chuyển `tests/campaignSimulation.test.ts` sang `npm run test:sim` hoặc chia lô như `fullBalanceSimulation.test.ts` (chưa tự sửa vì ngoài phạm vi).
 
 ### Giai đoạn 7 (Hoạt ảnh đợt 2, Âm thanh, Cân bằng, Sửa lỗi)
 - [ ] **Đợt hoạt ảnh 2** (`docs/REDESIGN.md` mục 4):

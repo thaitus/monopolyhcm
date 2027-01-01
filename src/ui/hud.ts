@@ -1310,12 +1310,12 @@ export class HudOverlay {
           ${bodyHtml}
 
           <details class="setup-advanced" id="setup-advanced-details" ${this.setupAdvancedOpen ? 'open' : ''}>
-            <summary>${svgIcon('settings', 15)} Tùy chọn nâng cao (Mã ngẫu nhiên Seed)</summary>
+            <summary>${svgIcon('settings', 15)} Tùy chọn nâng cao (Mã ván đấu)</summary>
             <div class="setup-advanced-body">
-              <span>Mã ngẫu nhiên (Seed):</span>
+              <span>Mã ván đấu:</span>
               <div style="display:flex; gap:8px; align-items:center;">
                 <input class="text-input" id="setup-seed-input" type="number" value="${this.setupSeed}" style="width:160px;" />
-                <button class="btn btn-sm" id="btn-random-seed" type="button">Đổi seed</button>
+                <button class="btn btn-sm" id="btn-random-seed" type="button">Đổi mã</button>
               </div>
             </div>
           </details>
@@ -2957,7 +2957,7 @@ export class HudOverlay {
               <div class="save-slot-actions">
                 ${!entry.isAuto && canSaveCurrent ? `<button class="btn btn-warning btn-sm" data-save-write="${slotAttr}" type="button">${svgIcon('save', 15)} Lưu đè</button>` : ''}
                 <button class="btn btn-primary btn-sm" data-save-load="${slotAttr}" type="button">${svgIcon('folder', 15)} Tải ván</button>
-                <button class="btn btn-outline btn-sm" data-save-export="${slotAttr}" type="button" title="Xuất ô này ra file .json">${svgIcon('download', 15)} Xuất</button>
+                <button class="btn btn-outline btn-sm" data-save-export="${slotAttr}" type="button" title="Xuất ô này thành bản lưu">${svgIcon('download', 15)} Xuất</button>
                 <button class="btn btn-danger btn-sm" data-save-delete="${slotAttr}" type="button" title="Xóa ô lưu này">${svgIcon('trash', 15)}</button>
               </div>
             </div>
@@ -3011,7 +3011,7 @@ export class HudOverlay {
           <div class="dialog-header-row">
             <div>
               <h2 class="modal-title" style="text-align:left;">${svgIcon('save', 15)} Lưu &amp; Tải ván đấu</h2>
-              <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Tự động lưu sau mỗi lượt • 3 ô lưu trình duyệt • Xuất &amp; nhập file .json (giữ nguyên chuỗi xúc xắc PRNG)</p>
+              <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Lưu tự động sau mỗi lượt • 3 ô lưu trên máy • Xuất &amp; nhập bản lưu để sao lưu hoặc chơi máy khác</p>
             </div>
             <button class="btn btn-sm" id="btn-close-save-modal" type="button">${this.saveModalFromSetup ? '← Quay lại tạo ván' : 'Đóng'}</button>
           </div>
@@ -3022,8 +3022,8 @@ export class HudOverlay {
 
           <div class="save-file-bar">
             <div class="save-file-left">
-              ${!this.saveModalFromSetup ? `<button class="btn btn-outline" id="btn-export-current-save" type="button">${svgIcon('download', 15)} Xuất ván đang chơi (.json)</button>` : ''}
-              <button class="btn btn-primary" id="btn-trigger-import-save" type="button">${svgIcon('upload', 15)} Nhập file lưu (.json)</button>
+              ${!this.saveModalFromSetup ? `<button class="btn btn-outline" id="btn-export-current-save" type="button">${svgIcon('download', 15)} Xuất bản lưu</button>` : ''}
+              <button class="btn btn-primary" id="btn-trigger-import-save" type="button">${svgIcon('upload', 15)} Nhập bản lưu</button>
               <input id="input-import-save-file" type="file" accept=".json,application/json" class="hidden" />
             </div>
           </div>
@@ -3065,7 +3065,7 @@ export class HudOverlay {
         const slotId = parseSlotAttr(btn.dataset.saveExport);
         const res = this.callbacks.onExportSlotSave(slotId);
         this.saveModalFeedback = res.ok
-          ? { kind: 'success', message: 'Đã xuất file lưu (.json) về máy.' }
+          ? { kind: 'success', message: 'Đã xuất bản lưu về máy.' }
           : { kind: 'error', message: res.error };
         this.renderSaveModal();
       });
@@ -3088,7 +3088,7 @@ export class HudOverlay {
     this.modalHost.querySelector('#btn-export-current-save')?.addEventListener('click', () => {
       const res = this.callbacks.onExportCurrentSave();
       this.saveModalFeedback = res.ok
-        ? { kind: 'success', message: 'Đã xuất ván đang chơi ra file (.json).' }
+        ? { kind: 'success', message: 'Đã xuất bản lưu ván đang chơi về máy.' }
         : { kind: 'error', message: res.error };
       this.renderSaveModal();
     });
