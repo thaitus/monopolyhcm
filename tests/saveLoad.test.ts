@@ -3,14 +3,17 @@ import {
   SAVE_FORMAT_VERSION,
   applyAction,
   characterIdToAiPersonality,
+  createDefaultPlayerProgress,
   createDefaultSeatDrafts,
   createGame,
   createGameSaveEnvelope,
+  createMatchTrackingState,
   createRngState,
   getDecisionPlayerId,
   parseGameSave,
   serializeGameSave,
   swapSeatCharacter,
+  updateProgressFromAction,
   type GameAction,
   type GameState,
   type RngState,
@@ -415,5 +418,159 @@ describe('Đợt 6A: Chọn nhân vật tự do & Lưu/Tải ván đấu có phi
     // Dữ liệu hỏng -> hồi phục an toàn về mặc định (chỉ mở C1)
     storage.setItem('tpsg_campaign_progress', '{broken-json');
     expect(readCampaignProgress(storage).unlockedChapterIds).toEqual(['c1_suburbs']);
+  });
+
+  it('xuất/nhập và tải lại giữa ván khi bật đủ 3 tính năng (kỹ năng, sự kiện, thẻ mưu kế) + thành tích', () => {
+    const seats: SavedSeatConfig[] = [
+      { characterId: 'player_main', isAi: false, personality: 'chu_tu', difficulty: 'normal' },
+      { characterId: 'co_sau', isAi: true, personality: 'co_sau', difficulty: 'normal' },
+      { characterId: 'chu_tu', isAi: true, personality: 'chu_tu', difficulty: 'hard' },
+      { characterId: 'anh_bay', isAi: true, personality: 'anh_bay', difficulty: 'easy' },
+    ];
+
+    const seed = 20270101;
+    const baseState = createGame({
+      seed,
+      skillsEnabled: true,
+      eventsEnabled: true,
+      tacticsEnabled: true,
+      players: [
+        { name: 'Minh', skillId: 'player_main' },
+        { name: 'Cô Sáu', skillId: 'co_sau' },
+        { name: 'Chú Tư', skillId: 'chu_tu' },
+        { name: 'Anh Bảy', skillId: 'anh_bay' },
+      ],
+    });
+
+    // Mô phỏng giữa ván có đủ trạng thái: sự kiện đang/sắp diễn ra, thẻ mưu kế, hồi chiêu, nợ hoãn, matchTracking
+    const mid = stepAiGame(
+      baseState,
+      seats,
+      createRngState(seed + 991122),
+      [undefined, undefined, undefined, undefined],
+      35,
+    );
+    mid.state.activeCityEvent = {
+      eventId: 'metro_open',
+      targetGroup: null,
+      startRound: 5,
+      endRound: 6,
+    };
+    mid.state.upcomingCityEvent = {
+      eventId: 'land_fever',
+      targetGroup: 'N4',
+      startRound: 10,
+      endRound: 11,
+    };
+    mid.state.players[0].tacticCards = ['half_rent', 'step_adjust'];
+    mid.state.players[0].skillCooldownReadyRound = mid.state.round + 5;
+    mid.state.players[0].deferredDebt = {
+      amount: 120,
+      creditorId: 1,
+      reason: 'Tiền thuê',
+      dueRound: mid.state.round + 2,
+    };
+
+    const tracking = createMatchTrackingState({
+      matchId: 'match_full_test_1',
+      seats,
+      isImportedSave: false,
+      initialCash: 1500,
+    });
+    tracking.boughtProperty = true;
+    tracking.auctionWins = 2;
+    tracking.skillsUsedCount = 1;
+    tracking.tacticTypesUsed = ['half_rent', 'step_adjust'];
+    tracking.minCash = 320;
+
+    const envelope = createGameSaveEnvelope({
+      state: mid.state,
+      seats,
+      aiRng: mid.aiRng,
+      aiMemories: serializeMemories(mid.memories),
+      seed,
+      speedMultiplier: 4,
+      skipAnimations: true,
+      matchTracking: tracking,
+    });
+
+    const parsed = parseGameSave(serializeGameSave(envelope, true));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    // Đủ 3 tính năng + trạng thái chi tiết + matchTracking giữ nguyên vẹn 100%
+    expect(parsed.save.state.skillsEnabled).toBe(true);
+    expect(parsed.save.state.eventsEnabled).toBe(true);
+    expect(parsed.save.state.tacticsEnabled).toBe(true);
+    expect(parsed.save.state.activeCityEvent).toEqual(mid.state.activeCityEvent);
+    expect(parsed.save.state.upcomingCityEvent).toEqual(mid.state.upcomingCityEvent);
+    expect(parsed.save.state.players[0].tacticCards).toEqual(['half_rent', 'step_adjust']);
+    expect(parsed.save.state.players[0].skillCooldownReadyRound).toBe(mid.state.round + 5);
+    expect(parsed.save.state.players[0].deferredDebt).toEqual(mid.state.players[0].deferredDebt);
+    expect(parsed.save.matchTracking).toEqual(tracking);
+
+    // Tải lại nội bộ (không phải file nhập ngoài): cùng matchId, không cộng dồn khi cập nhật lại
+    let progress = createDefaultPlayerProgress();
+    const firstPass = updateProgressFromAction({
+      prevState: mid.state,
+      nextState: mid.state,
+      actorId: 0,
+      action: { type: 'end_turn' },
+      newLogs: [],
+      seats,
+      tracking: parsed.save.matchTracking!,
+      progress,
+      completedChapterIds: [],
+    });
+    const secondPass = updateProgressFromAction({
+      prevState: mid.state,
+      nextState: mid.state,
+      actorId: 0,
+      action: { type: 'end_turn' },
+      newLogs: [],
+      seats,
+      tracking: parsed.save.matchTracking!,
+      progress: firstPass.progress,
+      completedChapterIds: [],
+    });
+    expect(secondPass.progress.stats.totalAuctionWins).toBe(
+      firstPass.progress.stats.totalAuctionWins,
+    );
+    expect(secondPass.progress.stats.totalActiveSkillsUsed).toBe(
+      firstPass.progress.stats.totalActiveSkillsUsed,
+    );
+
+    // Khi đánh dấu nhập file ngoài: chặn mở khóa thành tích / tăng thống kê
+    const importedTracking = {
+      ...parsed.save.matchTracking!,
+      isImportedSave: true,
+      eligible: false,
+    };
+    const importedPass = updateProgressFromAction({
+      prevState: mid.state,
+      nextState: mid.state,
+      actorId: 0,
+      action: { type: 'end_turn' },
+      newLogs: [],
+      seats,
+      tracking: importedTracking,
+      progress: createDefaultPlayerProgress(),
+      completedChapterIds: [],
+    });
+    expect(importedPass.newlyUnlockedAchievementIds).toEqual([]);
+    expect(importedPass.progress.stats.totalAuctionWins).toBe(0);
+    expect(importedPass.progress.stats.totalActiveSkillsUsed).toBe(0);
+
+    // Chơi tiếp sau khi tải lại 30 bước vẫn khớp 100% chuỗi hành động AI
+    const contA = stepAiGame(mid.state, seats, mid.aiRng, mid.memories, 30);
+    const contB = stepAiGame(
+      parsed.save.state,
+      parsed.save.seats,
+      parsed.save.aiRng,
+      deserializeMemories(parsed.save.aiMemories, 4),
+      30,
+    );
+    expect(contB.actions).toEqual(contA.actions);
+    expect(contB.state).toEqual(contA.state);
   });
 });
