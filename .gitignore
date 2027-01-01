@@ -4,5 +4,6 @@ coverage/
 *.log
 .env
 src/assets/characters/*.png
+src/assets/icons/*.png
 docs/shots/
 public/sounds/steam-achievement.mp3

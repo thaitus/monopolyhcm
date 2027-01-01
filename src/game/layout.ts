@@ -96,9 +96,9 @@ export const RIGHT_PANEL_RECT: Rect = {
  */
 export const DICE_TRAY_RECT: Rect = {
   x: BOARD_INNER_RECT.x + (BOARD_INNER_RECT.w - 300) / 2,
-  y: BOARD_INNER_RECT.y + 356,
+  y: BOARD_INNER_RECT.y + 374,
   w: 300,
-  h: 152,
+  h: 148,
 };
 
 /**

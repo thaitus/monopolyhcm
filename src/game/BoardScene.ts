@@ -9,8 +9,14 @@ import {
 } from '../data';
 import { getDecisionPlayerId, type GameState } from '../core';
 import { iconDataUri, type IconName } from '../assets/icons';
+import {
+  CENTER_MARKET_URL,
+  FLUENT_ICONS,
+  HOTEL_ICON_URL,
+  HOUSE_ICON_URL,
+  type FluentIconName,
+} from '../assets/gameIcons';
 import { getCharacterTokenSrc } from '../assets/portraits';
-import { buildSaigonSkylineSvg, svgToDataUri } from '../assets/svgs';
 import { cssHexToNumber, readThemeTokens, type ThemeTokens } from '../ui/theme';
 import { createAnimationGuard } from './animationGuard';
 import {
@@ -61,7 +67,9 @@ interface RainDrop {
 
 const TOKEN_TEXTURE_PREFIX = 'token_char_';
 const ICON_TEXTURE_PREFIX = 'tile_icon_';
-const SKYLINE_TEXTURE_KEY = 'saigon_skyline_svg';
+const HOUSE_TEXTURE_KEY = 'building_house_webp';
+const HOTEL_TEXTURE_KEY = 'building_hotel_webp';
+const CENTER_MARKET_TEXTURE_KEY = 'center_market_n7_webp';
 const TEXT_RESOLUTION = 2;
 const BOARD_ICON_NAMES: readonly IconName[] = [
   'flag',
@@ -832,14 +840,14 @@ export class BoardScene extends Phaser.Scene {
       if (iconName) {
         this.pendingIcons.push({
           x: rect.centerX,
-          y: zones.labelRect.y + 14,
-          size: 22,
+          y: zones.labelRect.y + 15,
+          size: 36,
           icon: iconName,
           depth: 3,
         });
       }
       this.add
-        .text(rect.centerX, zones.labelRect.y + 44, label, {
+        .text(rect.centerX, zones.labelRect.y + 49, label, {
           fontFamily: this.theme.fontBody,
           fontSize: '14px',
           fontStyle: 'bold',
@@ -862,14 +870,14 @@ export class BoardScene extends Phaser.Scene {
       if (iconName && !isProperty) {
         this.pendingIcons.push({
           x: rect.centerX,
-          y: lr.y + 11,
-          size: 16,
+          y: lr.y + 12,
+          size: 26,
           icon: iconName,
           depth: 3,
         });
       }
 
-      const nameY = isProperty ? lr.y + lr.h / 2 : lr.y + 39;
+      const nameY = isProperty ? lr.y + lr.h / 2 : lr.y + 43;
 
       this.add
         .text(rect.centerX, nameY, label, {
@@ -910,14 +918,14 @@ export class BoardScene extends Phaser.Scene {
 
     if (iconName && !isProperty) {
       this.pendingIcons.push({
-        x: lr.x + 11,
+        x: lr.x + 12,
         y: lr.y + lr.h / 2,
-        size: 15,
+        size: 23,
         icon: iconName,
         depth: 3,
       });
-      textCenterX = lr.x + 21 + (lr.w - 21) / 2;
-      textWrapW = lr.w - 21;
+      textCenterX = lr.x + 25 + (lr.w - 25) / 2;
+      textWrapW = lr.w - 25;
     }
 
     const hasTwoLines = label.includes('\n');
@@ -1246,38 +1254,41 @@ export class BoardScene extends Phaser.Scene {
         tag.setData('dynamicOverlay', true);
       }
 
-      // Vẽ nhà (1–4 căn xanh lá #16A34A) hoặc cao ốc (đỏ #DC2626) trên dải màu
+      // Vẽ nhà (1–4 căn WebP) hoặc cao ốc (WebP) trên dải màu
       if (tile.kind === 'property' && rect.bandRect && (prop.hasHotel || prop.houses > 0)) {
         const br = rect.bandRect;
         if (prop.hasHotel) {
-          this.tileOverlayGraphics.fillStyle(0xdc2626, 1);
-          this.tileOverlayGraphics.fillRoundedRect(
-            br.x + br.w / 2 - 11,
-            br.y + br.h / 2 - 7,
-            22,
-            14,
-            3,
-          );
-          this.tileOverlayGraphics.lineStyle(1.5, 0xffffff, 1);
-          this.tileOverlayGraphics.strokeRoundedRect(
-            br.x + br.w / 2 - 11,
-            br.y + br.h / 2 - 7,
-            22,
-            14,
-            3,
-          );
+          if (this.textures.exists(HOTEL_TEXTURE_KEY)) {
+            const img = this.add.image(br.x + br.w / 2, br.y + br.h / 2 - 2, HOTEL_TEXTURE_KEY);
+            img.setDisplaySize(28, 28);
+            img.setDepth(7);
+            img.setData('dynamicOverlay', true);
+          } else {
+            this.tileOverlayGraphics.fillStyle(0xdc2626, 1);
+            this.tileOverlayGraphics.fillRoundedRect(br.x + br.w / 2 - 11, br.y + br.h / 2 - 7, 22, 14, 3);
+            this.tileOverlayGraphics.lineStyle(1.5, 0xffffff, 1);
+            this.tileOverlayGraphics.strokeRoundedRect(br.x + br.w / 2 - 11, br.y + br.h / 2 - 7, 22, 14, 3);
+          }
         } else {
           const isHorizontal = rect.side === 'top' || rect.side === 'bottom';
           const count = prop.houses;
-          const step = 14;
+          const step = count >= 4 ? 13 : 15;
           const start = -((count - 1) * step) / 2;
+          const hasWebp = this.textures.exists(HOUSE_TEXTURE_KEY);
           for (let h = 0; h < count; h += 1) {
             const hx = br.x + br.w / 2 + (isHorizontal ? start + h * step : 0);
             const hy = br.y + br.h / 2 + (isHorizontal ? 0 : start + h * step);
-            this.tileOverlayGraphics.fillStyle(0x16a34a, 1);
-            this.tileOverlayGraphics.fillRoundedRect(hx - 5, hy - 5, 10, 10, 2);
-            this.tileOverlayGraphics.lineStyle(1.4, 0xffffff, 1);
-            this.tileOverlayGraphics.strokeRoundedRect(hx - 5, hy - 5, 10, 10, 2);
+            if (hasWebp) {
+              const img = this.add.image(hx, hy - 1, HOUSE_TEXTURE_KEY);
+              img.setDisplaySize(17, 17);
+              img.setDepth(7);
+              img.setData('dynamicOverlay', true);
+            } else {
+              this.tileOverlayGraphics.fillStyle(0x16a34a, 1);
+              this.tileOverlayGraphics.fillRoundedRect(hx - 5, hy - 5, 10, 10, 2);
+              this.tileOverlayGraphics.lineStyle(1.4, 0xffffff, 1);
+              this.tileOverlayGraphics.strokeRoundedRect(hx - 5, hy - 5, 10, 10, 2);
+            }
           }
         }
       }
@@ -1313,15 +1324,15 @@ export class BoardScene extends Phaser.Scene {
   private loadSvgTextures(): Promise<void> {
     const tasks: Promise<void>[] = [];
 
-    tasks.push(this.loadImageTexture(SKYLINE_TEXTURE_KEY, svgToDataUri(buildSaigonSkylineSvg())));
+    tasks.push(this.loadImageTexture(CENTER_MARKET_TEXTURE_KEY, CENTER_MARKET_URL));
+    tasks.push(this.loadImageTexture(HOUSE_TEXTURE_KEY, HOUSE_ICON_URL));
+    tasks.push(this.loadImageTexture(HOTEL_TEXTURE_KEY, HOTEL_ICON_URL));
 
     for (const iconName of BOARD_ICON_NAMES) {
-      tasks.push(
-        this.loadImageTexture(
-          `${ICON_TEXTURE_PREFIX}${iconName}`,
-          iconDataUri(iconName, 48, this.theme.inkOutline),
-        ),
-      );
+      const fluentKey = (iconName === 'money_wing' ? 'money_wing' : iconName) as FluentIconName;
+      const src =
+        FLUENT_ICONS[fluentKey] ?? iconDataUri(iconName, 48, this.theme.inkOutline);
+      tasks.push(this.loadImageTexture(`${ICON_TEXTURE_PREFIX}${iconName}`, src));
     }
 
     for (const character of DEFAULT_CHARACTERS) {
@@ -1361,12 +1372,13 @@ export class BoardScene extends Phaser.Scene {
   }
 
   private addSkylineArtwork(): void {
-    if (!this.textures.exists(SKYLINE_TEXTURE_KEY)) return;
+    if (!this.textures.exists(CENTER_MARKET_TEXTURE_KEY)) return;
     const cx = BOARD_INNER_RECT.x + BOARD_INNER_RECT.w / 2;
-    const artY = BOARD_INNER_RECT.y + 224;
-    const art = this.add.image(cx, artY, SKYLINE_TEXTURE_KEY);
-    art.setDisplaySize(680, 220);
-    art.setAlpha(0.75);
+    // Nằm gọn giữa banner sự kiện (đáy y=312) và khay xúc xắc (đỉnh y=527)
+    const artY = BOARD_INNER_RECT.y + 266;
+    const art = this.add.image(cx, artY, CENTER_MARKET_TEXTURE_KEY);
+    art.setDisplaySize(202, 202);
+    art.setAlpha(0.98);
     art.setDepth(2.5);
   }
 

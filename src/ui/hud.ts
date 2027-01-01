@@ -53,7 +53,6 @@ import {
   getEventBuildCostMultiplier,
   getEventRentMultiplier,
   getMortgageValue,
-  getNextEventAnnouncementRound,
   getSellBuildingRefund,
   getSkillCooldownRemaining,
   getStationTiles,
@@ -76,7 +75,16 @@ import {
   type TradeOffer,
 } from '../core';
 import { getCharacterPortraitSrc } from '../assets/portraits';
+import {
+  HOTEL_ICON_URL,
+  HOUSE_ICON_URL,
+  fluentForSymbol,
+  fluentImg,
+  getGroupIconUrl,
+  type FluentIconName,
+} from '../assets/gameIcons';
 import { CARD_SLOT_RECT } from '../game/layout';
+import { getOwnedGroupSummaries, getUiPropertyGroupKey } from './layoutModels';
 import { iconForSymbol, svgIcon } from '../assets/icons';
 import { isSoundMuted, playAchievementSound, setSoundMuted } from './audio';
 import {
@@ -91,7 +99,6 @@ import {
   buildBankruptcyPreview,
   buildTradePreview,
   computeAuctionBidValidation,
-  getShortTileName,
   getTileAccentColor,
   shouldClearModalHost,
   shouldHideTileDrawer,
@@ -187,6 +194,8 @@ export class HudOverlay {
   private leftPlayersHost!: HTMLElement;
   private rightPlayersHost!: HTMLElement;
   private logList!: HTMLElement;
+  private logPopoverHost!: HTMLElement;
+  private floatingLayer!: HTMLElement;
   private actionStatus!: HTMLElement;
   private actionButtons!: HTMLElement;
   private modalHost!: HTMLElement;
@@ -198,6 +207,10 @@ export class HudOverlay {
   private tutorialHost!: HTMLElement;
 
   private lastLogLength = 0;
+  private logPopoverOpen = false;
+  private logUnreadCount = 0;
+  private lastCashByPlayer: number[] | null = null;
+  private lastTurnForFloatingCash = -1;
   private customBidAmount: number | null = null;
   private lastAuctionKey: string | null = null;
   private assetModalOpen = false;
@@ -308,16 +321,28 @@ export class HudOverlay {
     this.drawerHost.innerHTML = '';
     this.toastHost.innerHTML = '';
     this.lastLogLength = -1;
+    this.lastCashByPlayer = null;
+    this.lastTurnForFloatingCash = -1;
+    this.logPopoverOpen = false;
+    this.logUnreadCount = 0;
+    this.updateLogPopoverVisibility();
   }
 
   private buildShell(): void {
     this.root.innerHTML = `
       <div class="side-column side-left">
         <div class="side-players-slot" id="hud-left-players"></div>
-        <div class="log-panel hud-interactive">
+        <div class="log-dock hud-interactive">
+          <button class="btn btn-outline log-toggle-btn" id="btn-toggle-log" type="button" title="Nhật ký Sài Gòn">
+            <span class="log-toggle-icon">${fluentImg('scroll', 28)}</span>
+            <span class="log-toggle-label">Nhật ký</span>
+            <span class="log-unread-badge" id="hud-log-badge" hidden>0</span>
+          </button>
+        </div>
+        <div class="log-panel log-popover hud-interactive" id="hud-log-popover" hidden>
           <div class="panel-heading">
             <span>${svgIcon('scroll', 15)} Nhật ký Sài Gòn</span>
-            <span class="panel-heading-hint">Thu xanh • Chi đỏ</span>
+            <button class="btn btn-sm btn-outline log-close-btn" id="btn-close-log" type="button" title="Đóng">${svgIcon('close', 14)}</button>
           </div>
           <div class="log-list" id="hud-log"></div>
         </div>
@@ -327,12 +352,11 @@ export class HudOverlay {
         <div class="side-players-slot" id="hud-right-players"></div>
         <div class="action-panel hud-interactive">
           <div class="panel-heading">
-            <span>${svgIcon('gamepad', 15)} Bảng hành động</span>
             <span id="hud-phase-label" class="panel-heading-phase"></span>
+            <span id="hud-turn-actor" class="panel-heading-actor"></span>
           </div>
           <div class="action-status" id="hud-action-status"></div>
-          <div class="action-buttons" id="hud-action-buttons"></div>
-          <div class="action-tip">Bấm xúc xắc giữa bàn hoặc phím <kbd>Space</kbd> để đổ.</div>
+          <div class="action-buttons action-buttons-grid" id="hud-action-buttons"></div>
         </div>
       </div>
 
@@ -342,12 +366,15 @@ export class HudOverlay {
       <div id="hud-achievement-popup-host"></div>
       <div id="hud-drawer-host"></div>
       <div id="hud-toast-host"></div>
+      <div id="hud-floating-layer" class="floating-cash-layer"></div>
       <div id="hud-modal-host"></div>
     `;
 
     this.leftPlayersHost = this.root.querySelector('#hud-left-players')!;
     this.rightPlayersHost = this.root.querySelector('#hud-right-players')!;
     this.logList = this.root.querySelector('#hud-log')!;
+    this.logPopoverHost = this.root.querySelector('#hud-log-popover')!;
+    this.floatingLayer = this.root.querySelector('#hud-floating-layer')!;
     this.actionStatus = this.root.querySelector('#hud-action-status')!;
     this.actionButtons = this.root.querySelector('#hud-action-buttons')!;
     this.campaignHost = this.root.querySelector('#hud-campaign-host')!;
@@ -357,6 +384,35 @@ export class HudOverlay {
     this.modalHost = this.root.querySelector('#hud-modal-host')!;
     this.drawerHost = this.root.querySelector('#hud-drawer-host')!;
     this.toastHost = this.root.querySelector('#hud-toast-host')!;
+
+    this.root.querySelector('#btn-toggle-log')?.addEventListener('click', () => {
+      this.logPopoverOpen = !this.logPopoverOpen;
+      if (this.logPopoverOpen) {
+        this.logUnreadCount = 0;
+      }
+      this.updateLogPopoverVisibility();
+    });
+    this.root.querySelector('#btn-close-log')?.addEventListener('click', () => {
+      this.logPopoverOpen = false;
+      this.updateLogPopoverVisibility();
+    });
+  }
+
+  private updateLogPopoverVisibility(): void {
+    if (!this.logPopoverHost) return;
+    this.logPopoverHost.hidden = !this.logPopoverOpen;
+    const badge = this.root.querySelector<HTMLElement>('#hud-log-badge');
+    if (badge) {
+      if (this.logUnreadCount > 0 && !this.logPopoverOpen) {
+        badge.textContent = this.logUnreadCount > 99 ? '99+' : String(this.logUnreadCount);
+        badge.hidden = false;
+      } else {
+        badge.hidden = true;
+      }
+    }
+    if (this.logPopoverOpen) {
+      this.logList.scrollTop = this.logList.scrollHeight;
+    }
   }
 
   showAchievementUnlockedPopup(achievementId: AchievementId): void {
@@ -1368,6 +1424,10 @@ export class HudOverlay {
       this.modalRenderSignature = '';
       this.modalHost.innerHTML = '';
       this.lastLogLength = 0;
+      this.logUnreadCount = 0;
+      this.lastCashByPlayer = null;
+      this.lastTurnForFloatingCash = -1;
+      this.updateLogPopoverVisibility();
       this.callbacks.onStartGame({ names, seed, slots, skillsEnabled, eventsEnabled, tacticsEnabled });
     });
   }
@@ -1435,6 +1495,7 @@ export class HudOverlay {
     this.renderCampaignObjectiveBanner(state);
     this.renderEventBanner(state);
     this.renderSideColumns(state, decisionPlayerId, configs, speechMap);
+    this.spawnFloatingCashChanges(state);
     this.renderLog(state);
     this.renderActionBar(state, decisionPlayerId, options.busy || isAiTurn, options.errorMessage, isAiTurn);
     this.renderCardToast(options.activeCardToastId);
@@ -1443,6 +1504,96 @@ export class HudOverlay {
     if (!this.setupOpen && !this.pendingIntroPayload) {
       this.renderPhaseModals(state, decisionPlayerId, options.busy, isAiTurn);
     }
+  }
+
+  private extractEventMetric(effectSummary: string): string {
+    const pctMatch = effectSummary.match(/([+-]?\d+\s*%)/);
+    if (pctMatch) {
+      const val = pctMatch[1].replace(/\s+/g, '');
+      if (!val.startsWith('+') && !val.startsWith('-')) {
+        if (/giảm/i.test(effectSummary)) return `-${val}`;
+        if (/tăng/i.test(effectSummary)) return `+${val}`;
+      }
+      return val;
+    }
+    const multMatch = effectSummary.match(/([x×]\s*\d+)/i);
+    if (multMatch) return multMatch[1].replace(/\s+/g, '').replace('x', '×');
+    if (/gấp đôi/i.test(effectSummary)) return '×2';
+    const numMatch = effectSummary.match(/([+-]?\d+)\s*(tr|triệu)/i);
+    if (numMatch) {
+      const sign = numMatch[1].startsWith('-') || numMatch[1].startsWith('+') ? '' : /giảm|trừ/i.test(effectSummary) ? '-' : '+';
+      return `${sign}${numMatch[1]}`;
+    }
+    return '';
+  }
+
+  private extractCardMetric(card: { title: string; description: string }): string {
+    const text = `${card.title} ${card.description}`;
+    const moneyMatch = text.match(/(nhận|thưởng|trả|nộp|phạt|mất|thu|cộng|tặng|được)\s+(?:thêm\s+)?(\d[\d.]*)\s*(?:tr|triệu)/i);
+    if (moneyMatch) {
+      const verb = moneyMatch[1].toLowerCase();
+      const isGain = verb === 'nhận' || verb === 'thưởng' || verb === 'thu' || verb === 'cộng' || verb === 'tặng' || verb === 'được';
+      return `${isGain ? '+' : '-'}${moneyMatch[2]}`;
+    }
+    const eachMatch = text.match(/(\d[\d.]*)\s*(?:tr|triệu)\s*\/\s*(nhà|căn|người|ô)/i);
+    if (eachMatch) {
+      const isGain = /nhận|thu|được/i.test(text);
+      return `${isGain ? '+' : '-'}${eachMatch[1]}`;
+    }
+    const tileNumMatch = text.match(/(?:ô|đến)\s*(?:#|số\s*)(\d+)/i);
+    if (tileNumMatch) return `#${tileNumMatch[1]}`;
+    if (/xuất phát/i.test(text)) return '+200';
+    if (/kẹt xe/i.test(text)) return /thoát|miễn/i.test(text) ? 'FREE' : '#10';
+    if (/lùi\s*(\d+)/i.test(text)) return `-${RegExp.$1}`;
+    if (/tiến\s*(\d+)/i.test(text)) return `+${RegExp.$1}`;
+    return '';
+  }
+
+  private spawnFloatingCashChanges(state: GameState): void {
+    if (!this.floatingLayer) return;
+    if (
+      this.lastCashByPlayer === null ||
+      this.lastTurnForFloatingCash < 0 ||
+      state.turn < this.lastTurnForFloatingCash ||
+      this.lastCashByPlayer.length !== state.players.length
+    ) {
+      this.lastCashByPlayer = state.players.map((p) => p.cash);
+      this.lastTurnForFloatingCash = state.turn;
+      return;
+    }
+
+    const rootRect = this.root.getBoundingClientRect();
+    const scaleX = rootRect.width > 0 ? this.root.clientWidth / rootRect.width : 1;
+    const scaleY = rootRect.height > 0 ? this.root.clientHeight / rootRect.height : 1;
+
+    state.players.forEach((player, idx) => {
+      const prev = this.lastCashByPlayer![idx];
+      const delta = player.cash - prev;
+      if (delta === 0) return;
+
+      const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${player.id}"]`);
+      if (!anchor) return;
+      const aRect = anchor.getBoundingClientRect();
+      const x = (aRect.left + aRect.width / 2 - rootRect.left) * scaleX;
+      const y = (aRect.top - rootRect.top) * scaleY;
+
+      const el = document.createElement('div');
+      el.className = `floating-cash-pop ${delta > 0 ? 'is-income' : 'is-expense'}`;
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+      const sign = delta > 0 ? '+' : '';
+      el.innerHTML = `${fluentImg('coin', 20)} <span>${sign}${delta.toLocaleString('vi-VN')}</span>`;
+      this.floatingLayer.appendChild(el);
+
+      const duration = this.lastSpeedMultiplier === 4 ? 750 : this.lastSpeedMultiplier === 2 ? 1050 : 1350;
+      el.style.animationDuration = `${duration}ms`;
+      window.setTimeout(() => {
+        el.remove();
+      }, duration + 60);
+    });
+
+    this.lastCashByPlayer = state.players.map((p) => p.cash);
+    this.lastTurnForFloatingCash = state.turn;
   }
 
   private renderCampaignObjectiveBanner(state: GameState): void {
@@ -1515,19 +1666,19 @@ export class HudOverlay {
     const upcoming = getUpcomingCityEventInfo(state);
 
     if (active) {
+      const metric = this.extractEventMetric(active.effectSummary);
       this.eventHost.innerHTML = `
-        <div class="event-banner event-active hud-interactive" title="${escapeHtml(active.description)}">
-          <div class="event-banner-icon">${iconForSymbol(active.icon, 24)}</div>
+        <div class="event-banner event-active hud-interactive" title="${escapeHtml(`${active.name}: ${active.effectSummary}`)}">
+          <div class="event-banner-icon">${fluentForSymbol(active.icon, 36)}</div>
           <div class="event-banner-body">
             <div class="event-banner-title">
-              <span class="event-badge-live">ĐANG DIỄN RA</span>
               <strong>${escapeHtml(active.name)}</strong>
             </div>
-            <div class="event-banner-effect">${escapeHtml(active.effectSummary)}</div>
+            ${metric ? `<span class="event-metric-chip">${escapeHtml(metric)}</span>` : ''}
           </div>
-          <div class="event-banner-timer">
-            <span class="event-timer-num">Còn ${active.remainingRounds} vòng</span>
-            <span class="event-timer-sub">Hết Vòng ${active.endRound}</span>
+          <div class="event-banner-timer" title="Còn ${active.remainingRounds} vòng">
+            ${fluentImg('hourglass', 20)}
+            <span class="event-timer-num">${active.remainingRounds}</span>
           </div>
         </div>
       `;
@@ -1535,37 +1686,28 @@ export class HudOverlay {
     }
 
     if (upcoming) {
+      const metric = this.extractEventMetric(upcoming.effectSummary);
+      const startsIn = Math.max(0, upcoming.startRound - state.round);
       this.eventHost.innerHTML = `
-        <div class="event-banner event-upcoming hud-interactive" title="${escapeHtml(upcoming.description)}">
-          <div class="event-banner-icon">${iconForSymbol(upcoming.icon, 24)}</div>
+        <div class="event-banner event-upcoming hud-interactive" title="${escapeHtml(`Sắp tới vòng ${upcoming.startRound} — ${upcoming.name}: ${upcoming.effectSummary}`)}">
+          <div class="event-banner-icon">${fluentForSymbol(upcoming.icon, 36)}</div>
           <div class="event-banner-body">
             <div class="event-banner-title">
-              <span class="event-badge-warn">BÁO TRƯỚC</span>
               <strong>${escapeHtml(upcoming.name)}</strong>
             </div>
-            <div class="event-banner-effect">${escapeHtml(upcoming.effectSummary)}</div>
+            ${metric ? `<span class="event-metric-chip is-warn">${escapeHtml(metric)}</span>` : ''}
           </div>
-          <div class="event-banner-timer">
-            <span class="event-timer-num">Vòng ${upcoming.startRound}</span>
-            <span class="event-timer-sub">Kéo dài 2 vòng</span>
+          <div class="event-banner-timer" title="Bắt đầu sau ${startsIn} vòng">
+            ${fluentImg('hourglass', 20)}
+            <span class="event-timer-num">${startsIn}</span>
           </div>
         </div>
       `;
       return;
     }
 
-    const nextWarnRound = getNextEventAnnouncementRound(state.round);
-    this.eventHost.innerHTML = `
-      <div class="event-banner event-quiet hud-interactive">
-        <div class="event-banner-icon">${svgIcon('building', 15)}</div>
-        <div class="event-banner-body">
-          <div class="event-banner-title">
-            <strong>Sự kiện thành phố</strong>
-          </div>
-          <div class="event-banner-effect">Chưa có sự kiện nào • Báo trước kế tiếp ở Vòng ${nextWarnRound}</div>
-        </div>
-      </div>
-    `;
+    // Ẩn hẳn khi không có sự kiện để lộ Chợ Bến Thành giữa bàn
+    this.eventHost.innerHTML = '';
   }
 
   private renderSideColumns(
@@ -1577,12 +1719,11 @@ export class HudOverlay {
     const leftHeader = `
       <div class="side-header hud-interactive">
         <div class="game-meta-row">
-          <span class="meta-pill">${state.campaign ? `Vòng ${state.round}/${state.campaign.maxRounds}` : `Vòng ${state.round}`}</span>
-          <span class="meta-pill" style="background:#f1f5f9;color:#334155;border-color:#cbd5e1;">Lượt ${state.turn}</span>
+          <span class="meta-pill meta-pill-icon" title="Vòng hiện tại">${fluentImg('hourglass', 16)} ${state.campaign ? `${state.round}/${state.campaign.maxRounds}` : `${state.round}`}</span>
         </div>
         <div class="side-header-actions">
-          <button class="btn btn-sm btn-outline" id="btn-open-achievements" type="button" title="Thành tích & Quân cờ">${svgIcon('trophy', 15)}</button>
-          <button class="btn btn-sm btn-outline" id="btn-open-save" type="button">${svgIcon('save', 15)} Lưu / Tải</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-achievements" type="button" title="Thành tích & Quân cờ">${fluentImg('trophy', 17)}</button>
+          <button class="btn btn-sm btn-outline" id="btn-open-save" type="button" title="Lưu / Tải">${fluentImg('save', 16)} Lưu</button>
           <button class="btn btn-sm" id="btn-new-game" type="button">Ván mới</button>
         </div>
       </div>
@@ -1591,8 +1732,8 @@ export class HudOverlay {
     const rightHeader = `
       <div class="side-header hud-interactive">
         <div class="game-meta-row">
-          <span class="bank-pill">${svgIcon('house', 15)} ${state.bank.houses}/${GAME_RULES.bankHouses}</span>
-          <span class="bank-pill bank-pill-hotel">${svgIcon('hotel', 15)} ${state.bank.hotels}/${GAME_RULES.bankHotels}</span>
+          <span class="bank-pill" title="Nhà còn lại"><img class="fluent-icon" src="${HOUSE_ICON_URL}" width="20" height="20" alt="" /> ${state.bank.houses}/${GAME_RULES.bankHouses}</span>
+          <span class="bank-pill bank-pill-hotel" title="Cao ốc còn lại"><img class="fluent-icon" src="${HOTEL_ICON_URL}" width="20" height="20" alt="" /> ${state.bank.hotels}/${GAME_RULES.bankHotels}</span>
         </div>
         <div class="speed-controls">
           ${([1, 2, 4] as const)
@@ -1674,142 +1815,152 @@ export class HudOverlay {
 
     const ownedTiles = BOARD_TILES.filter(
       (t) => isPurchasableTile(t) && state.properties[t.index]?.ownerId === player.id,
-    );
+    ).map((t) => {
+      const prop = state.properties[t.index];
+      const group = t.kind === 'property' ? t.group : t.kind;
+      return {
+        tileIndex: t.index,
+        group: getUiPropertyGroupKey(group),
+        name: t.name,
+        houses: prop.houses,
+        hasHotel: prop.hasHotel,
+        mortgaged: prop.mortgaged,
+      };
+    });
+    const ownedGroups = getOwnedGroupSummaries(ownedTiles);
 
     const badges: string[] = [];
     if (player.bankrupt) {
-      badges.push('<span class="player-badge badge-bankrupt">PHÁ SẢN</span>');
-    } else if (isActive) {
-      badges.push('<span class="player-badge badge-turn">ĐANG TỚI LƯỢT</span>');
+      badges.push('<span class="player-badge badge-bankrupt" title="Phá sản">✕</span>');
     }
     if (slotConfig?.isAi) {
       badges.push(
-        `<span class="player-badge badge-ai">AI • ${AI_DIFFICULTIES[slotConfig.difficulty].label}</span>`,
+        `<span class="player-badge badge-ai" title="AI • ${AI_DIFFICULTIES[slotConfig.difficulty].label}">${fluentImg('robot', 16)}</span>`,
       );
     }
     if (player.inJail && !player.bankrupt) {
       badges.push(
-        `<span class="player-badge badge-jail">Kẹt xe ${player.jailTurns}/${GAME_RULES.maxJailTurns}</span>`,
+        `<span class="player-badge badge-jail" title="Kẹt xe ${player.jailTurns}/${GAME_RULES.maxJailTurns}">${fluentImg('traffic', 16)} ${player.jailTurns}/${GAME_RULES.maxJailTurns}</span>`,
       );
     }
     if (player.jailFreeCards.length > 0 && !player.bankrupt) {
       badges.push(
-        `<span class="player-badge badge-card">${svgIcon('ticket', 15)} ${player.jailFreeCards.length} thẻ thoát kẹt</span>`,
+        `<span class="player-badge badge-card" title="Thẻ thoát kẹt xe">${fluentImg('ticket', 16)} ${player.jailFreeCards.length}</span>`,
       );
     }
 
-    let skillStripHtml = '';
+    const skillMedallions: string[] = [];
     if (state.skillsEnabled && player.skillId && !player.bankrupt) {
       const sk = CHARACTER_SKILLS[player.skillId];
       const cooldown = getSkillCooldownRemaining(state, player);
-      const cooldownBadge =
-        cooldown === 0
-          ? `<span class="skill-pill skill-ready" title="${escapeHtml(sk.activeDescription)}">${svgIcon('bolt', 15)} ${escapeHtml(sk.activeName)}: Sẵn sàng</span>`
-          : `<span class="skill-pill skill-cd" title="${escapeHtml(sk.activeDescription)}">${svgIcon('hourglass', 15)} ${escapeHtml(sk.activeName)}: còn ${cooldown}v</span>`;
-      const extraBadges: string[] = [];
+      const skillFluent: FluentIconName =
+        player.skillId === 'player_main'
+          ? 'bus'
+          : player.skillId === 'co_sau'
+            ? 'tag'
+            : player.skillId === 'chu_tu'
+              ? 'chart'
+              : 'flame';
+      const isCooling = cooldown > 0;
+      skillMedallions.push(`
+        <span
+          class="round-medallion skill-medallion ${isCooling ? 'is-cooldown' : 'is-ready'}"
+          title="${escapeHtml(sk.activeName)}${isCooling ? ` (hồi còn ${cooldown} vòng)` : ' (sẵn sàng)'} — ${escapeHtml(sk.activeDescription)}"
+        >
+          ${fluentImg(skillFluent, 34)}
+          ${isCooling ? `<span class="medallion-cd-num">${cooldown}</span>` : ''}
+        </span>
+      `);
       if (player.skillId === 'player_main' && player.buyDiscountExpiresRound !== null && state.round <= player.buyDiscountExpiresRound) {
-        extraBadges.push(
-          `<span class="skill-pill skill-voucher" title="Giảm 15% (tối đa 45 tr) cho 1 lần mua đất trống, hết hạn cuối Vòng ${player.buyDiscountExpiresRound}">${svgIcon('tag', 15)} -15% (≤45) • V${player.buyDiscountExpiresRound}</span>`,
+        skillMedallions.push(
+          `<span class="round-buff-chip" title="Giảm 15% (≤45 tr) hết vòng ${player.buyDiscountExpiresRound}">${fluentImg('tag', 15)} -15%</span>`,
         );
       }
       if (player.activeBuyDiscount) {
-        const discountTile = getTile(player.activeBuyDiscount.tileIndex);
-        extraBadges.push(
-          `<span class="skill-pill skill-voucher" title="Giảm 25% (tối đa 80 tr) tại ${escapeHtml(discountTile.name)}">${svgIcon('tag', 15)} -25% • #${discountTile.index}</span>`,
+        skillMedallions.push(
+          `<span class="round-buff-chip" title="Giảm 25% (≤80 tr)">${fluentImg('tag', 15)} -25%</span>`,
         );
       }
       if (player.bonusRollQueued) {
-        extraBadges.push(`<span class="skill-pill skill-voucher" title="Được cộng thêm 1 lượt đổ xúc xắc thưởng">${svgIcon('dice', 15)} +1 lượt</span>`);
+        skillMedallions.push(
+          `<span class="round-buff-chip" title="+1 lượt đổ thưởng">${fluentImg('dice', 15)} +1</span>`,
+        );
       }
-      skillStripHtml = `
-        <div class="player-skill-strip" title="Bị động ${escapeHtml(sk.passiveName)}: ${escapeHtml(sk.passiveDescription)}">
-          ${cooldownBadge}
-          ${extraBadges.join('')}
-        </div>
-      `;
     }
 
-    let tacticStripHtml = '';
+    const tacticMedallions: string[] = [];
     if (state.tacticsEnabled && !player.bankrupt) {
-      const cardBadges =
-        player.tacticCards.length === 0
-          ? `<span class="tactic-pill tactic-empty">${svgIcon('card', 15)} 0/${TACTIC_RULES.maxCards} thẻ</span>`
-          : player.tacticCards
-              .map(
-                (cid) =>
-                  `<span class="tactic-pill" title="${escapeHtml(TACTIC_CARDS[cid].name)}: ${escapeHtml(TACTIC_CARDS[cid].description)}">${iconForSymbol(TACTIC_CARDS[cid].icon, 13)} ${escapeHtml(TACTIC_CARDS[cid].shortName)}</span>`,
-              )
-              .join('');
-      const deferredBadge = player.deferredDebt
-        ? `<span class="tactic-pill tactic-debt" title="Đang có nợ hoãn ${player.deferredDebt.amount} tr (hạn Vòng ${player.deferredDebt.dueRound}) — khóa mua đất & xây nhà">${svgIcon('clock', 15)} Nợ ${player.deferredDebt.amount} • V${player.deferredDebt.dueRound}</span>`
-        : '';
-      tacticStripHtml = `<div class="player-tactic-strip">${cardBadges}${deferredBadge}</div>`;
+      for (let slotIdx = 0; slotIdx < TACTIC_RULES.maxCards; slotIdx += 1) {
+        const cid = player.tacticCards[slotIdx];
+        if (cid) {
+          const cardCfg = TACTIC_CARDS[cid];
+          const tFluent: FluentIconName =
+            cid === 'half_rent' ? 'shield' : cid === 'step_adjust' ? 'compass' : 'hourglass';
+          tacticMedallions.push(
+            `<span class="round-medallion tactic-medallion is-filled" title="${escapeHtml(cardCfg.name)}: ${escapeHtml(cardCfg.description)}">${fluentImg(tFluent, 32)}</span>`,
+          );
+        } else {
+          tacticMedallions.push(
+            `<span class="round-medallion tactic-medallion is-empty" title="Ô thẻ mưu kế trống"></span>`,
+          );
+        }
+      }
+      if (player.deferredDebt) {
+        const roundsLeft = Math.max(0, player.deferredDebt.dueRound - state.round);
+        tacticMedallions.push(
+          `<span class="round-buff-chip is-debt" title="Nợ hoãn ${player.deferredDebt.amount} tr • còn ${roundsLeft} vòng">${fluentImg('hourglass', 15)} -${player.deferredDebt.amount}</span>`,
+        );
+      }
     }
 
-    const useShortNames = ownedTiles.length <= 15;
+    const medallionRowHtml =
+      skillMedallions.length > 0 || tacticMedallions.length > 0
+        ? `<div class="player-medallion-row">${skillMedallions.join('')}${
+            skillMedallions.length > 0 && tacticMedallions.length > 0
+              ? '<span class="medallion-divider" aria-hidden="true"></span>'
+              : ''
+          }${tacticMedallions.join('')}</div>`
+        : '';
+
+    const manyOwned = ownedTiles.length > 14;
     const chipsHtml =
-      ownedTiles.length === 0
-        ? '<span class="prop-empty">Chưa sở hữu bất động sản nào</span>'
-        : ownedTiles
-            .map((t) => {
-              const prop = state.properties[t.index];
-              const color = getTileColor(t);
-              const shortName = getShortTileName(t.index);
-              const buildTooltip = prop.mortgaged
-                ? ' • Đang thế chấp'
-                : prop.hasHotel
-                  ? ' • 1 cao ốc'
-                  : prop.houses > 0
-                    ? ` • ${prop.houses} nhà`
-                    : '';
-              if (useShortNames) {
-                const buildMini = prop.hasHotel
-                  ? ' <span class="mini-hotel-dot" aria-hidden="true"></span>'
-                  : prop.houses > 0
-                    ? ` <span class="mini-house-num">${prop.houses}</span>`
-                    : '';
-                return `
-                  <button
-                    type="button"
-                    class="prop-chip-short ${prop.mortgaged ? 'mortgaged' : ''}"
-                    data-prop-tile="${t.index}"
-                    title="${escapeHtml(t.name)} (#${t.index})${buildTooltip} • Bấm để quản lý"
-                    aria-label="${escapeHtml(t.name)}${buildTooltip}"
-                  >
-                    <span class="prop-dot-sm" style="background:${color};"></span>
-                    <span class="prop-short-text">${escapeHtml(shortName)}</span>${buildMini}
-                  </button>
-                `;
-              }
-              const innerLabel =
-                t.kind === 'station'
-                  ? t.index === 25
-                    ? `${svgIcon('train', 15)}`
-                    : t.index === 35
-                      ? `${svgIcon('plane', 15)}`
-                      : `${svgIcon('bus', 15)}`
-                  : t.kind === 'utility'
-                    ? t.index === 12
-                      ? `${svgIcon('bolt', 15)}`
-                      : `${svgIcon('droplet', 15)}`
-                    : String(t.index);
-              const buildBadge = prop.hasHotel
-                ? '<span class="swatch-build swatch-hotel" aria-hidden="true"></span>'
-                : prop.houses > 0
-                  ? `<span class="swatch-build swatch-houses" aria-hidden="true">${prop.houses}</span>`
+      ownedGroups.length === 0
+        ? `<span class="prop-empty-slot" title="Chưa có đất">${fluentImg('house', 22)} 0</span>`
+        : ownedGroups
+            .map((group) => {
+              const groupTiles = group.tileIndices.map((idx) => BOARD_TILES[idx]);
+              const representative = groupTiles[0];
+              const color = representative ? getTileColor(representative) : '#64748b';
+              const names = group.names.join(' • ');
+              const buildTip = group.hotels > 0
+                ? ` • ${group.hotels} cao ốc`
+                : group.houses > 0
+                  ? ` • ${group.houses} nhà`
                   : '';
+              const mortTip = group.mortgaged > 0 ? ` • ${group.mortgaged} thế chấp` : '';
+              const groupArt = representative?.kind === 'property'
+                ? getGroupIconUrl(representative.group)
+                : null;
+              const art = group.key === 'station'
+                ? fluentImg('bus', manyOwned ? 18 : 22)
+                : group.key === 'utility'
+                  ? fluentImg('bolt', manyOwned ? 18 : 22)
+                  : group.hotels > 0
+                    ? `<img class="swatch-art" src="${HOTEL_ICON_URL}" alt="" />`
+                    : group.houses > 0
+                      ? `<img class="swatch-art" src="${HOUSE_ICON_URL}" alt="" />`
+                      : groupArt
+                        ? `<img class="swatch-art is-land" src="${groupArt}" alt="" />`
+                        : fluentImg('house', 18, 'swatch-land-fallback');
+              const groupLabel = group.key === 'station' ? 'Bến/Ga/Sân bay' : group.key === 'utility' ? 'Tiện ích' : group.key;
               return `
-                <button
-                  type="button"
-                  class="prop-swatch ${prop.mortgaged ? 'mortgaged' : ''}"
-                  data-prop-tile="${t.index}"
-                  style="--swatch-color:${color};"
-                  title="${escapeHtml(t.name)} (#${t.index})${buildTooltip} • Di chuột xem tên, bấm để quản lý"
-                  aria-label="${escapeHtml(t.name)}${buildTooltip}"
-                >
+                <button type="button" class="prop-swatch prop-swatch-visual prop-group-swatch ${group.mortgaged > 0 ? 'mortgaged' : ''} ${group.hotels > 0 ? 'has-hotel' : ''}" data-prop-tile="${group.tileIndices[0]}" style="--swatch-color:${color};" title="${escapeHtml(`${names}${buildTip}${mortTip}`)}" aria-label="${escapeHtml(`${groupLabel}: ${group.count} ô${buildTip}${mortTip}. ${names}`)}">
                   <span class="swatch-band"></span>
-                  <span class="swatch-code">${innerLabel}</span>
-                  ${buildBadge}
+                  <span class="swatch-visual-body">${art}</span>
+                  <span class="prop-group-count">${group.count}</span>
+                  ${group.houses > 0 ? `<span class="prop-group-buildings">${group.houses}</span>` : ''}
+                  ${group.hotels > 0 ? `<span class="prop-group-buildings has-hotel">${group.hotels}</span>` : ''}
+                  ${group.mortgaged > 0 ? `<span class="swatch-lock">${fluentImg('lock', 10)}</span>` : ''}
                 </button>
               `;
             })
@@ -1820,38 +1971,32 @@ export class HudOverlay {
       : '';
 
     return `
-      <div class="player-card hud-interactive ${isActive ? 'active' : ''} ${player.bankrupt ? 'bankrupt' : ''}">
+      <div class="player-card player-card-visual hud-interactive ${isActive ? 'active' : ''} ${player.bankrupt ? 'bankrupt' : ''}" title="${escapeHtml(tile.name)}">
         <div class="player-top">
           <div class="player-avatar" style="border-color:${ch.color};background:${ch.accentColor};">
             <img src="${avatarSrc}" alt="${escapeHtml(player.name)}" />
           </div>
           <div class="player-title-wrap">
             <div class="player-name" style="color:${ch.color};">${escapeHtml(player.name)}</div>
-            <div class="player-role">${escapeHtml(ch.roleTitle)} • ${ownedTiles.length} tài sản</div>
-            <div>${badges.join(' ')}</div>
+            <div class="player-badges-row">${badges.join('')}</div>
           </div>
         </div>
         ${speechHtml}
 
-        <div class="player-stats">
-          <div class="stat-box">
-            <div class="stat-label">Tiền mặt</div>
-            <div class="stat-value cash">${formatMoney(player.cash)}</div>
+        <div class="player-stats player-stats-visual">
+          <div class="stat-box stat-box-visual" data-player-cash-anchor="${player.id}" title="Tiền mặt">
+            ${fluentImg('money_bag', 32, 'stat-fluent-icon')}
+            <span class="stat-value cash">${player.cash.toLocaleString('vi-VN')}</span>
           </div>
-          <div class="stat-box">
-            <div class="stat-label">Tổng tài sản</div>
-            <div class="stat-value">${formatMoney(netWorth)}</div>
+          <div class="stat-box stat-box-visual" title="Tổng tài sản">
+            ${fluentImg('gem', 30, 'stat-fluent-icon')}
+            <span class="stat-value">${netWorth.toLocaleString('vi-VN')}</span>
           </div>
         </div>
 
-        <div class="player-location">
-          <span>${svgIcon('pin', 15)} ${escapeHtml(tile.name)}</span>
-          <span style="color:#64748b;">Ô #${tile.index}</span>
-        </div>
-        ${skillStripHtml}
-        ${tacticStripHtml}
+        ${medallionRowHtml}
 
-        <div class="prop-chips">${chipsHtml}</div>
+        <div class="prop-chips prop-chips-visual ${manyOwned ? 'is-many' : ''}">${chipsHtml}</div>
       </div>
     `;
   }
@@ -1923,7 +2068,13 @@ export class HudOverlay {
 
   private renderLog(state: GameState): void {
     if (state.log.length === this.lastLogLength) return;
+    if (this.lastLogLength >= 0 && state.log.length > this.lastLogLength && !this.logPopoverOpen) {
+      this.logUnreadCount += state.log.length - this.lastLogLength;
+    } else if (state.log.length < this.lastLogLength) {
+      this.logUnreadCount = 0;
+    }
     this.lastLogLength = state.log.length;
+    this.updateLogPopoverVisibility();
 
     const playerMeta = state.players.map((p) => ({
       name: p.name,
@@ -1942,7 +2093,9 @@ export class HudOverlay {
         `;
       })
       .join('');
-    this.logList.scrollTop = this.logList.scrollHeight;
+    if (this.logPopoverOpen) {
+      this.logList.scrollTop = this.logList.scrollHeight;
+    }
   }
 
   private renderActionBar(
@@ -1953,16 +2106,16 @@ export class HudOverlay {
     isAiTurn = false,
   ): void {
     const phaseLabels: Record<GameState['phase'], string> = {
-      pre_roll: 'Trước khi đổ xúc xắc',
-      step_adjust: 'Chỉnh ±1 bước',
-      rent_decision: 'Dùng thẻ giảm thuê',
-      tactic_choice: 'Chọn thẻ mưu kế',
-      buy_decision: 'Quyết định mua đất',
-      auction: 'Đang đấu giá',
-      debt: 'Đang xử lý nợ',
-      post_roll: 'Sau khi đi xong',
-      trade_response: 'Phản hồi đổi đất',
-      game_over: 'Kết thúc ván',
+      pre_roll: 'Xúc xắc',
+      step_adjust: '±1 bước',
+      rent_decision: 'Giảm thuê',
+      tactic_choice: 'Mưu kế',
+      buy_decision: 'Mua đất',
+      auction: 'Đấu giá',
+      debt: 'Trả nợ',
+      post_roll: 'Lượt xong',
+      trade_response: 'Đổi đất',
+      game_over: 'Kết thúc',
     };
 
     this.root.querySelector('#hud-phase-label')!.textContent = phaseLabels[state.phase];
@@ -1970,21 +2123,39 @@ export class HudOverlay {
     const player =
       decisionPlayerId !== null ? state.players.find((p) => p.id === decisionPlayerId) ?? null : null;
     const playerColor = player ? this.characters[player.id]?.color ?? '#0f172a' : '#0f172a';
+    const turnActorEl = this.root.querySelector('#hud-turn-actor');
+    if (turnActorEl) {
+      turnActorEl.innerHTML = player
+        ? `<span class="actor-dot" style="background:${playerColor};"></span><strong>${escapeHtml(player.name)}</strong>${isAiTurn ? ` ${svgIcon('robot', 14)}` : ''}`
+        : '';
+    }
 
-    const statusLeft = player
-      ? `<span>Lượt của <strong style="color:${playerColor};">${escapeHtml(player.name)}</strong>${isAiTurn ? ` • ${svgIcon('robot', 15)} đang suy nghĩ...` : ''}</span>`
-      : '<span>Ván đấu đã kết thúc</span>';
-
-    const errorHtml = errorMessage
+    this.actionStatus.innerHTML = errorMessage
       ? `<span class="action-error">${svgIcon('warn', 15)} ${escapeHtml(errorMessage)}</span>`
       : '';
 
-    this.actionStatus.innerHTML = statusLeft + errorHtml;
+    const tileBtn = (
+      cls: string,
+      attrs: string,
+      iconName: FluentIconName,
+      label: string,
+      chip = '',
+      title = '',
+    ) => `
+      <button class="btn action-tile-btn ${cls}" ${attrs} ${title ? `title="${escapeHtml(title)}"` : ''}>
+        <span class="action-tile-icon">${fluentImg(iconName, 34)}</span>
+        <span class="action-tile-label">${escapeHtml(label)}</span>
+        ${chip ? `<span class="action-tile-chip">${escapeHtml(chip)}</span>` : ''}
+      </button>
+    `;
 
     if (!player || state.phase === 'game_over') {
-      this.actionButtons.innerHTML = `
-        <button class="btn btn-success" id="btn-bar-new-game" type="button">Chơi ván mới</button>
-      `;
+      this.actionButtons.innerHTML = tileBtn(
+        'btn-success action-tile-wide',
+        'id="btn-bar-new-game" type="button"',
+        'refresh',
+        'Ván mới',
+      );
       this.actionButtons.querySelector('#btn-bar-new-game')?.addEventListener('click', () => {
         this.callbacks.onNewGameRequest();
       });
@@ -1994,98 +2165,118 @@ export class HudOverlay {
     const disabledAttr = busy ? 'disabled' : '';
     let html = '';
 
-    const buildSkillButtonHtml = (): string => {
+    const buildSkillTileHtml = (): string => {
       if (!state.skillsEnabled || !player.skillId || !validateUseActiveSkill(state, player.id).ok) {
         return '';
       }
-      let iconName: Parameters<typeof svgIcon>[0] = 'bolt';
-      let label: string = CHARACTER_SKILLS[player.skillId].activeName;
+      const sk = CHARACTER_SKILLS[player.skillId];
+      let iconName: FluentIconName = 'bolt';
+      let chip = '';
       if (player.skillId === 'player_main') {
         iconName = 'bus';
-        label = 'Bắt xe buýt nhanh';
       } else if (player.skillId === 'co_sau') {
         iconName = 'tag';
-        label = 'Chốt deal giá hời (-25%)';
+        chip = '-25%';
       } else if (player.skillId === 'chu_tu') {
         iconName = 'chart';
-        label = `Kiểm toán thu hồi (+${getChuTuActiveSkillCash(state, player.id)} tr)`;
+        chip = `+${getChuTuActiveSkillCash(state, player.id)}`;
       } else if (player.skillId === 'anh_bay') {
         iconName = 'flame';
-        label = player.inJail ? 'Tất tay: Thoát kẹt miễn phí' : 'Tất tay: +1 lượt đổ thưởng';
+        chip = player.inJail ? 'FREE' : '+1';
       }
-      return `<button class="btn btn-skill" data-act="use_active_skill" ${disabledAttr}>${svgIcon(iconName, 15)} ${escapeHtml(label)}</button>`;
+      return tileBtn(
+        'btn-skill',
+        `data-act="use_active_skill" ${disabledAttr}`,
+        iconName,
+        'Kỹ năng',
+        chip,
+        `${sk.activeName}: ${sk.activeDescription}`,
+      );
     };
 
-    const buildDeferredDebtButtonHtml = (): string => {
+    const buildDeferredDebtTileHtml = (): string => {
       if (!state.tacticsEnabled || !player.deferredDebt) return '';
       const canPayEarly = validatePayDeferredDebt(state, player.id).ok;
-      return `<button class="btn btn-warning btn-sm" data-act="pay_deferred_debt" ${disabledAttr} ${!canPayEarly ? 'disabled' : ''}>${svgIcon('clock', 15)} Trả nợ hoãn (${player.deferredDebt.amount} tr • hạn V${player.deferredDebt.dueRound})</button>`;
+      return tileBtn(
+        'btn-warning',
+        `data-act="pay_deferred_debt" ${disabledAttr} ${!canPayEarly ? 'disabled' : ''}`,
+        'hourglass',
+        'Trả nợ',
+        `-${player.deferredDebt.amount}`,
+        `Hạn vòng ${player.deferredDebt.dueRound}`,
+      );
     };
 
     if (state.phase === 'pre_roll') {
       const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== player.id);
-      html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>${svgIcon('dice', 15)} Đổ xúc xắc</button>`;
-      html += buildDeferredDebtButtonHtml();
-      html += buildSkillButtonHtml();
+      html += tileBtn('btn-primary action-tile-hero', `data-act="roll_dice" ${disabledAttr}`, 'dice', 'Xúc xắc', 'Space', 'Đổ xúc xắc (Space)');
       if (player.inJail) {
-        html += `<button class="btn btn-warning" data-act="pay_jail_bail" ${disabledAttr} ${player.cash < GAME_RULES.jailBail ? 'disabled' : ''}>${svgIcon('money_wing', 15)} Trả ${GAME_RULES.jailBail} tr thoát kẹt</button>`;
+        html += tileBtn(
+          'btn-warning',
+          `data-act="pay_jail_bail" ${disabledAttr} ${player.cash < GAME_RULES.jailBail ? 'disabled' : ''}`,
+          'money_wing',
+          'Thoát kẹt',
+          `-${GAME_RULES.jailBail}`,
+        );
         if (player.jailFreeCards.length > 0) {
-          html += `<button class="btn btn-success" data-act="use_jail_card" ${disabledAttr}>${svgIcon('ticket', 15)} Dùng thẻ thoát kẹt</button>`;
+          html += tileBtn('btn-success', `data-act="use_jail_card" ${disabledAttr}`, 'ticket', 'Dùng thẻ', 'FREE');
         }
       }
-      html += `
-        <div class="action-secondary-row">
-          <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>${svgIcon('trade', 15)} Đổi đất</button>
-          <button class="btn btn-sm btn-outline" id="btn-open-assets" type="button" ${disabledAttr}>${svgIcon('bank', 15)} Thế chấp</button>
-        </div>
-      `;
+      html += buildSkillTileHtml();
+      html += buildDeferredDebtTileHtml();
+      html += tileBtn(
+        'btn-outline',
+        `id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}`,
+        'trade',
+        'Đổi đất',
+      );
+      html += tileBtn('btn-outline', `id="btn-open-assets" type="button" ${disabledAttr}`, 'bank', 'Thế chấp');
     } else if (state.phase === 'buy_decision' && state.pendingBuyTileIndex !== null) {
       const tile = getTile(state.pendingBuyTileIndex);
       if (isPurchasableTile(tile)) {
         const priceInfo = getEffectivePurchasePrice(state, player.id, tile.index);
         const lockedByDebt = Boolean(state.tacticsEnabled && player.deferredDebt !== null);
         const canBuy = !lockedByDebt && player.cash >= priceInfo.finalPrice;
-        html += buildSkillButtonHtml();
-        const discountTag = priceInfo.discount > 0 ? ` • giảm ${priceInfo.discount} tr` : '';
-        html += `<button class="btn btn-success btn-lg" data-act="buy_property" ${disabledAttr} ${!canBuy ? 'disabled' : ''}>${svgIcon('house', 15)} Mua ${escapeHtml(tile.name)} (${priceInfo.finalPrice} tr${discountTag})</button>`;
-        html += lockedByDebt
-          ? `<div class="action-subnote phase-debt">${svgIcon('clock', 15)} Đang có nợ hoãn ${player.deferredDebt!.amount} tr (hạn V${player.deferredDebt!.dueRound}) — tạm khóa mua đất. Bấm Bỏ qua để đấu giá.</div>`
-          : canBuy
-            ? `<div class="action-subnote">Được: sở hữu ô ${escapeHtml(tile.name)}. Mất: ${priceInfo.finalPrice} tr${priceInfo.discount > 0 ? ` (gốc ${priceInfo.basePrice} tr, giảm ${priceInfo.discount} tr)` : ''} (còn ${formatMoney(player.cash - priceInfo.finalPrice)}).</div>`
-            : `<div class="action-subnote">Không đủ tiền mua (thiếu ${formatMoney(priceInfo.finalPrice - player.cash)}). Bấm Bỏ qua để đấu giá.</div>`;
-        html += `<button class="btn btn-warning" data-act="decline_property" ${disabledAttr}>${svgIcon('gavel', 15)} Bỏ qua (Đấu giá)</button>`;
+        html += tileBtn(
+          'btn-success action-tile-hero',
+          `data-act="buy_property" ${disabledAttr} ${!canBuy ? 'disabled' : ''}`,
+          'house',
+          'Mua đất',
+          `-${priceInfo.finalPrice}`,
+          `Mua ${tile.name} (${priceInfo.finalPrice} tr)`,
+        );
+        html += tileBtn('btn-warning', `data-act="decline_property" ${disabledAttr}`, 'gavel', 'Đấu giá');
+        html += buildSkillTileHtml();
       }
     } else if (state.phase === 'step_adjust') {
-      html += `<div class="action-subnote phase-tactic">${svgIcon('compass', 15)} Đã đổ xúc xắc! Chọn chỉnh <strong>-1 / 0 / +1 bước</strong> ở giữa màn hình trước khi di chuyển.</div>`;
+      html += `<div class="action-phase-icon-badge">${fluentImg('compass', 44)}<span>±1</span></div>`;
     } else if (state.phase === 'rent_decision') {
-      html += `<div class="action-subnote phase-tactic">${svgIcon('shield', 15)} Chọn dùng thẻ <strong>Giảm nửa tiền thuê</strong> hoặc trả đủ ở giữa màn hình.</div>`;
+      html += `<div class="action-phase-icon-badge">${fluentImg('shield', 44)}<span>½</span></div>`;
     } else if (state.phase === 'tactic_choice') {
-      html += `<div class="action-subnote phase-tactic">${svgIcon('card', 15)} Bạn vừa qua Xuất phát! Chọn <strong>1 trong 3 thẻ mưu kế</strong> ở giữa màn hình.</div>`;
+      html += `<div class="action-phase-icon-badge">${fluentImg('card', 44)}<span>1/3</span></div>`;
     } else if (state.phase === 'post_roll') {
       const aliveOthers = state.players.filter((p) => !p.bankrupt && p.id !== player.id);
       if (state.extraRollEarned) {
-        html += `<button class="btn btn-primary btn-lg" data-act="roll_dice" ${disabledAttr}>${svgIcon('dice', 15)} Đổ tiếp (Lượt thưởng!)</button>`;
+        html += tileBtn('btn-primary action-tile-hero', `data-act="roll_dice" ${disabledAttr}`, 'dice', 'Đổ tiếp', 'Space');
       } else {
-        html += `<button class="btn btn-success btn-lg" data-act="end_turn" ${disabledAttr}>${svgIcon('arrow_right', 15)} Kết thúc lượt</button>`;
+        html += tileBtn('btn-success action-tile-hero', `data-act="end_turn" ${disabledAttr}`, 'arrow_right', 'Kết thúc');
       }
-      html += buildDeferredDebtButtonHtml();
-      html += buildSkillButtonHtml();
-      html += `
-        <div class="action-secondary-row">
-          <button class="btn btn-sm btn-outline" id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}>${svgIcon('trade', 15)} Đổi đất</button>
-          <button class="btn btn-sm btn-outline" id="btn-open-assets" type="button" ${disabledAttr}>${svgIcon('bank', 15)} Thế chấp</button>
-        </div>
-      `;
-      html += `<div class="action-subnote">Bấm vào ô đất sở hữu để xây nhà, hoặc mở Thế chấp / Đổi đất ở trên.</div>`;
+      html += buildSkillTileHtml();
+      html += buildDeferredDebtTileHtml();
+      html += tileBtn(
+        'btn-outline',
+        `id="btn-open-trade" type="button" ${disabledAttr} ${aliveOthers.length === 0 ? 'disabled' : ''}`,
+        'trade',
+        'Đổi đất',
+      );
+      html += tileBtn('btn-outline', `id="btn-open-assets" type="button" ${disabledAttr}`, 'bank', 'Thế chấp');
     } else if (state.phase === 'auction' && state.pendingAuction) {
-      const tile = getTile(state.pendingAuction.tileIndex);
-      html += `<div class="action-subnote phase-auction">${svgIcon('gavel', 15)} Đang đấu giá <strong>${escapeHtml(tile.name)}</strong>. Xem bảng đấu giá ở giữa màn hình.</div>`;
+      html += `<div class="action-phase-icon-badge">${fluentImg('gavel', 44)}</div>`;
     } else if (state.phase === 'debt' && state.pendingDebts.length > 0) {
       const debt = state.pendingDebts[0];
-      html += `<div class="action-subnote phase-debt">${svgIcon('warn', 15)} Cần trả nợ <strong>${debt.amount} tr</strong>. Xem bảng xử lý nợ ở giữa màn hình.</div>`;
+      html += `<div class="action-phase-icon-badge is-debt">${fluentImg('warn', 44)}<span>-${debt.amount}</span></div>`;
     } else if (state.phase === 'trade_response' && state.pendingTrade) {
-      const fromPlayer = state.players.find((p) => p.id === state.pendingTrade!.offer.fromPlayerId);
-      html += `<div class="action-subnote phase-trade">${svgIcon('trade', 15)} Đề nghị đổi đất từ <strong>${escapeHtml(fromPlayer?.name ?? 'Đối thủ')}</strong> đang chờ phản hồi.</div>`;
+      html += `<div class="action-phase-icon-badge">${fluentImg('trade', 44)}</div>`;
     }
 
     this.actionButtons.innerHTML = html;
@@ -2133,18 +2324,27 @@ export class HudOverlay {
     const card = getCardById(cardId);
     const isFate = card.id.startsWith('fate_');
     const deckLabel = isFate ? 'KHÍ VẬN' : 'CƠ HỘI';
+    const metric = this.extractCardMetric(card);
+    const isNegative = metric.startsWith('-');
+    const isPositive = metric.startsWith('+') || metric === 'FREE';
 
     this.toastHost.innerHTML = `
       <div
-        class="card-toast hud-interactive ${isFate ? 'fate' : ''}"
+        class="card-toast card-toast-visual hud-interactive ${isFate ? 'fate' : ''}"
         style="left:${CARD_SLOT_RECT.x}px;top:${CARD_SLOT_RECT.y}px;width:${CARD_SLOT_RECT.w}px;height:${CARD_SLOT_RECT.h}px;"
+        title="${escapeHtml(card.description)}"
       >
         <div class="card-toast-head">
-          <span class="card-toast-badge">${isFate ? `${svgIcon('fate', 15)}` : `${svgIcon('chance', 15)}`} ${deckLabel}</span>
-          <button class="btn btn-sm card-toast-close" id="btn-dismiss-card" type="button">Đóng</button>
+          <span class="card-toast-badge">${isFate ? fluentImg('fate', 16) : fluentImg('chance', 16)} ${deckLabel}</span>
+          <button class="btn btn-sm card-toast-close" id="btn-dismiss-card" type="button" title="Đóng">${svgIcon('close', 14)}</button>
         </div>
-        <div class="card-toast-title">${escapeHtml(card.title)}</div>
-        <div class="card-toast-desc">${escapeHtml(card.description)}</div>
+        <div class="card-toast-visual-body">
+          <div class="card-toast-big-icon">${isFate ? fluentImg('fate', 54) : fluentImg('chance', 54)}</div>
+          <div class="card-toast-visual-meta">
+            ${metric ? `<div class="card-toast-big-metric ${isPositive ? 'is-gain' : isNegative ? 'is-loss' : ''}">${escapeHtml(metric)}</div>` : ''}
+            <div class="card-toast-title">${escapeHtml(card.title)}</div>
+          </div>
+        </div>
       </div>
     `;
     this.toastHost.querySelector('#btn-dismiss-card')?.addEventListener('click', () => {

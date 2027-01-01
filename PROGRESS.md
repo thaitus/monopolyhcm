@@ -223,4 +223,25 @@
     - **Lịch sử đấu giá lệch với người dẫn đầu:** kiểm tra `src/core/auction.ts` (`applyPlaceBid` luôn ghi log `type: 'auction'`, `tileIndex`, `actorId`, `amount` chứa `'trả giá'`) và `buildAuctionViewModel` (`src/ui/dialogModels.ts`) — xác nhận **do dữ liệu dựng (mock)**, không phải lỗi logic. Chơi thử thật trên trình duyệt xác nhận người dẫn đầu và `Diễn biến phiên đấu giá` khớp 100%.
     - **Lỗi phát hiện thêm khi chơi thử thật & đã sửa:** nút kỹ năng chủ động (`Bắt xe buýt nhanh`) ở `src/ui/hud.ts` gọi `escapeHtml(label)` khiến lộ raw `<svg>` làm tràn `Bảng hành động`; đã tách `iconName` ra ngoài `escapeHtml(label)`.
   - **Kiểm tra:** `npm run test:run` đạt **`21/21` file (`127/127` test, exit 0)**; `npm run build` đạt (`0` lỗi).
-  - **Ảnh kiểm tra thật `1920×1080` (`0` lỗi console, tốc độ `4×`):** `docs/shots/redesign-a-board.png` (bàn cờ + `Bắt xe buýt nhanh` icon SVG sạch, `Đổi đất`/`Thế chấp` gọn trong khung) và `docs/shots/redesign-a-auction.png` (đấu giá thật `Bình Tân`, `53 tr bởi Anh Bảy Liều` khớp dòng đầu diễn biến). Chờ duyệt, chưa commit.
+  - **Ảnh kiểm tra thật `1920×1080` (`0` lỗi console, tốc độ `4×`):** `docs/shots/redesign-a-board.png` (bàn cờ + `Bắt xe buýt nhanh` icon SVG sạch, `Đổi đất`/`Thế chấp` gọn trong khung) và `docs/shots/redesign-a-auction.png` (đấu giá thật `Bình Tân`, `53 tr bởi Anh Bảy Liều` khớp dòng đầu diễn biến). Đã commit & push (`12252f4`).
+- **Đã hoàn tất Đại tu màn chơi chính — truyền tải bằng HÌNH (chờ duyệt, chưa commit):**
+  - Không đổi luật, **không sửa `src/core/` và `src/ai/`**.
+  - Nén 4 ảnh từ `src/assets/icons/*.png` sang WebP (`192×192`, xóa watermark góc dưới phải) vào `src/assets/icons/processed/` (`cao-oc.webp`, `nha.webp`, `n1.webp`, `n7.webp`; `8.3–16.3 KB/ảnh`), thêm `src/assets/icons/*.png` vào `.gitignore` và xuất qua `src/assets/gameIcons.ts`.
+  - **Thẻ người chơi (`src/ui/hud.ts`, `src/ui/styles.css`):** tiền mặt / tổng tài sản chỉ còn icon + số (bỏ nhãn chữ); kỹ năng & 3 ô thẻ mưu kế là icon tròn (đang hồi thì mờ kèm số vòng); đất sở hữu là ô màu nhóm có hình `nha.webp`/`cao-oc.webp`/`n1.webp`/`n7.webp` hoặc icon SVG bến/tiện ích, rê chuột mới hiện tên đầy đủ.
+  - **Nhật ký & số bay:** thu gọn Nhật ký thành 1 nút `Nhật ký` (có badge chưa đọc) mở popover nổi; thêm lớp số bay `#hud-floating-layer` (`+`/`-`) khi tiền người chơi thay đổi.
+  - **Sự kiện, thẻ Cơ hội/Khí vận, bảng hành động:** banner sự kiện & thẻ vừa rút hiển thị icon to + con số nổi bật (`×2`, `+30%`, `1v`, `V4`); nút hành động dùng icon to + tối đa 2 từ theo lưới 3 cột (đã sửa lỗi tràn nút `Thế chấp` ở lượt đầu).
+  - **Bàn cờ (`src/game/BoardScene.ts`):** vẽ `nha.webp` / `cao-oc.webp` trực tiếp lên dải màu ô đất khi có nhà/cao ốc.
+  - **Kiểm tra:** `npm run test:run` đạt **`21/21` file (`127/127` test)**; `npm run build` đạt (`0` lỗi); chụp 2 ảnh thật `1920×1080` (`0` lỗi console, tốc độ `4×`): `docs/shots/main-screen-start.png` và `docs/shots/main-screen-mid.png`. Chờ duyệt, chưa commit.
+- **Vòng sửa màn chơi chính (Fluent Emoji màu, thẻ to 1.5×, Chợ Bến Thành giữa bàn — chờ duyệt, chưa commit):**
+  - Tải **43 icon màu SVG** từ `microsoft/fluentui-emoji` (MIT) kèm `src/assets/fluent/LICENSE`; không tự vẽ SVG mới.
+  - Xuất thêm `src/assets/icons/processed/n7-center.webp` (`512×512`, `67.3 KB`) đặt to giữa bàn thay tranh skyline cũ (`src/game/BoardScene.ts`).
+  - Thay toàn bộ icon nét mảnh trên ô bàn cờ, 2 chồng bài `CƠ HỘI`/`KHÍ VẬN`, thẻ người chơi, sự kiện, số bay, nút hành động bằng Fluent Emoji màu to rõ.
+  - Bỏ các nhãn mã `T`, `#0`, `>`, `V4`, `1v`; ẩn banner sự kiện khi yên ắng; số vòng hiển thị bằng **đồng hồ cát + số**.
+  - Phóng to chân dung (`74px`), tiền/tài sản (`26px`), kỹ năng/thẻ mưu kế tròn (`48px`), ô đất 7 cột (`44px`, tự gọn khi `>14` ô, không cuộn); sửa thêm lỗi chồng mép khi Anh Bảy có 8 ô đất & lỗi badge `Nhật ký` không reset sau `Ván mới`.
+  - **Kiểm tra:** `npm run test:run` đạt **`21/21` file (`127/127` test)**; `npm run build` đạt (`0` lỗi); 2 ảnh chụp `1920×1080` tại `docs/shots/main-v2-start.png` và `docs/shots/main-v2-mid.png`. Chờ duyệt, chưa commit.
+- **Hoàn tất nốt 3 mục dở từ agent trước (chờ duyệt, chưa commit):**
+  - Không hoàn tác thay đổi có sẵn, không sửa `src/core/`, `src/ai/`.
+  - **1. Thẻ người chơi không tràn/đè `Bảng hành động` kể cả 28 ô:** chuyển lưới ô đất sang **5 cột** gom nhóm (tối đa 10 nhóm = tối đa 2 hàng, không cuộn/không tràn), chỉnh lại chiều cao & khoảng cách thẻ.
+  - **2. Ô đất gom theo nhóm màu:** tận dụng `getOwnedGroupSummaries` / `getUiPropertyGroupKey` (`src/ui/layoutModels.ts`) đã đấu trong `src/ui/hud.ts`, làm nổi bật badge số lượng (`prop-group-count`, góc trên phải) và số nhà/cao ốc (`prop-group-buildings`, góc dưới trái).
+  - **3. Banner sự kiện & khung xúc xắc không che Chợ Bến Thành:** hạ `DICE_TRAY_RECT` xuống `y = BOARD_INNER_RECT.y + 374, h = 148` (`src/game/layout.ts`), đặt banner sự kiện ở `top: 262px; height: 50px` (`src/ui/styles.css`), căn giữa `n7-center.webp` (`202×202` tại `y = BOARD_INNER_RECT.y + 266`, `src/game/BoardScene.ts`).
+  - **Kiểm tra:** `npm run test:run` đạt **`22/22` file (`130/130` test)** (gồm `tests/mainScreenLayout.test.ts`); `npm run build` đạt (`0` lỗi); chụp 1 ảnh giữa ván `1920×1080` (`Vòng 9`, `0` lỗi console, `0` ảnh lỗi) tại `docs/shots/main-v3-mid.png`. Chờ duyệt, chưa commit.
