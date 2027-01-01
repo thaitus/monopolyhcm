@@ -261,3 +261,30 @@
     3. Reset `logUnreadCount = 0` & `logPopoverOpen = false` khi bắt đầu ván mới ở cả Chơi tự do và Chiến dịch (`hud.ts`).
     4. Thêm chữ nổi **`+200`** ở ô Xuất phát, viền sáng quanh ô vừa xây nhà/cao ốc và kéo nhẹ thời gian lóe viền vàng khi đổ đôi (`BoardScene.ts`).
   - **Kiểm tra:** `npm run test:run` đạt **`22/22` file (`131/131` test)**; `npm run build` đạt (`0` lỗi); 3 agent chấm lại độc lập (không lỗi console/runtime). Chờ duyệt, chưa commit.
+- **Đã duyệt & commit Đợt hoạt ảnh 1 (`69203a2`) + Vòng tinh chỉnh (`77252b9`):**
+  - Không sửa `src/core/` và `src/ai/`.
+  - **1.** Tiền & badge `+X` của người nhận chỉ chạy khi đồng xu đầu tiên chạm thẻ (`coin-hit-pulse`), có `cashAnimGen` chống ghi đè số cũ; tăng kích thước xu lên `34px` kèm bóng sáng vàng (`src/ui/hud.ts`, `src/ui/styles.css`).
+  - **2.** Tăng độ đậm & giữ lâu hơn cho viền sáng ô vừa xây (`950ms → 1200ms` + giữ `280ms`, fill nhẹ) và viền vàng đổ đôi (`650ms → 920ms` + giữ `260ms`, 3 lớp nét); rút nhẹ pha lắc xúc xắc ở `1×` (`8×60ms → 6×50ms`, squash `130ms`) (`src/game/BoardScene.ts`).
+  - **3.** Qua Xuất phát chờ `~400ms` (co dãn theo `1×/2×/4×`, `0ms` khi `Bỏ qua`) sau khi đáp/`+200` mới mở modal `tactic_choice` (`src/game/controller.ts`, `src/ui/hud.ts`).
+  - **Kiểm tra:** `npm run test:run` đạt **`22/22` file (`131/131` test)**; `npm run build` đạt (`0` lỗi).
+
+## Việc còn lại của Giai đoạn 6 & 7 để đạt bản demo `v0.8`
+### Giai đoạn 6 (đã xong 6A, 6B, 6C — còn kiểm tra & hoàn thiện nhẹ)
+- [ ] Chơi thử thực tế **Chiến dịch Chương 2, 3, 4** trên trình duyệt (hiện mới chơi hết C1; C2–C4 mới chạy mô phỏng 500 ván).
+- [ ] Rà soát & bỏ thuật ngữ kỹ thuật còn sót trên UI phụ (nếu có, vd. `PRNG`, `(.json)` trong *Lưu & Tải*); đồng bộ font/viền cho màn *Setup*, *Chiến dịch*, *Thành tích* theo `docs/REDESIGN.md`.
+- [ ] Kiểm tra hồi quy xuất/nhập file lưu & tải lại giữa ván khi bật đủ 3 tính năng mới + thành tích.
+
+### Giai đoạn 7 (Hoạt ảnh đợt 2, Âm thanh, Cân bằng, Sửa lỗi)
+- [ ] **Đợt hoạt ảnh 2** (`docs/REDESIGN.md` mục 4):
+  - Mua đất: dải màu chủ sở hữu quét ngang + dấu `"ĐÃ MUA"` nảy nhẹ.
+  - Nâng cao ốc: 4 nhà gom vào giữa rồi bùng thành cao ốc đỏ.
+  - Phá sản: con dấu đỏ nghiêng `-12°` **`PHÁ SẢN`** dập xuống thẻ + rung khung + xám hóa chân dung.
+  - Chiến thắng: bục vinh quang comic + confetti + tia sáng xoay nhẹ (nút *Chơi ván mới* / *Xem lại bàn cờ*).
+- [ ] **Âm thanh & Nhạc nền:**
+  - Nối 5 file SFX sẵn có trong `src/assets/sounds/` (`bankrupt.wav`, `buy-property.wav`, `collect-start-money.wav`, `pay-rent.wav`, `receive-rent.wav`) vào `src/ui/audio.ts` (kèm xử lý đường dẫn Vite/public), bổ sung SFX xúc xắc / đổ đôi / xây nhà / thắng ván.
+  - Thêm nhạc nền nhẹ (bật/tắt đồng bộ với nút âm thanh).
+- [ ] **Cân bằng (`npm run test:sim`):**
+  - Xử lý **`fullBalanceSimulation.test.ts` đang hòa `10,50% > 10%`** (seed `20260555`) mà **không nới ngưỡng test**.
+  - Rà lại mục tiêu & số vòng Chiến dịch C1–C4 sau khi chơi thật.
+- [ ] **Làm gọn UX các modal chính** theo `docs/REDESIGN.md`: *Đấu giá*, *Chọn thẻ mưu kế* (3 lá bài comic), *Xử lý khoản nợ* (thanh tiến độ trả nợ), *Đề nghị đổi đất*, *Thế chấp & Quản lý tài sản*.
+- [ ] **Chốt bản demo `v0.8`:** chạy sạch `npm run test:run`, `npm run test:sim` (5/5 đạt), `npm run build`; chơi thử trọn vẹn ở `1920×1080` (`0` lỗi console); cập nhật version `0.8.0` trong `package.json` và commit.
