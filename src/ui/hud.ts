@@ -1976,11 +1976,10 @@ export class HudOverlay {
       const metric = this.extractEventMetric(active.effectSummary);
       this.eventHost.innerHTML = `
         <div class="event-banner event-active hud-interactive" title="${escapeHtml(`${active.name}: ${active.effectSummary}`)}">
-          <div class="event-banner-icon">${fluentForSymbol(active.icon, 36)}</div>
+          <div class="event-banner-icon">${fluentForSymbol(active.icon, 34)}</div>
           <div class="event-banner-body">
-            <div class="event-banner-title">
-              <strong>${escapeHtml(active.name)}</strong>
-            </div>
+            <span class="event-state-pill is-active">Đang diễn ra</span>
+            <strong class="event-name-text">${escapeHtml(active.name)}</strong>
             ${metric ? `<span class="event-metric-chip">${escapeHtml(metric)}</span>` : ''}
           </div>
           <div class="event-banner-timer" title="Còn ${active.remainingRounds} vòng">
@@ -1997,11 +1996,10 @@ export class HudOverlay {
       const startsIn = Math.max(0, upcoming.startRound - state.round);
       this.eventHost.innerHTML = `
         <div class="event-banner event-upcoming hud-interactive" title="${escapeHtml(`Sắp tới vòng ${upcoming.startRound} — ${upcoming.name}: ${upcoming.effectSummary}`)}">
-          <div class="event-banner-icon">${fluentForSymbol(upcoming.icon, 36)}</div>
+          <div class="event-banner-icon">${fluentForSymbol(upcoming.icon, 34)}</div>
           <div class="event-banner-body">
-            <div class="event-banner-title">
-              <strong>${escapeHtml(upcoming.name)}</strong>
-            </div>
+            <span class="event-state-pill is-upcoming">Sắp tới</span>
+            <strong class="event-name-text">${escapeHtml(upcoming.name)}</strong>
             ${metric ? `<span class="event-metric-chip is-warn">${escapeHtml(metric)}</span>` : ''}
           </div>
           <div class="event-banner-timer" title="Bắt đầu sau ${startsIn} vòng">
@@ -3468,7 +3466,11 @@ export class HudOverlay {
             <div class="impact-box impact-loss">
               <div class="impact-title" id="auction-loss-title">Nếu bạn thắng ở mức ${vm.previewBid} tr — MẤT</div>
               <div class="impact-main" id="auction-loss-main">Trừ <strong class="text-expense">${vm.previewBid} tr</strong> tiền mặt</div>
-              <div class="impact-sub" id="auction-loss-sub">Còn lại: <strong>${formatMoney(vm.cashAfterBid)}</strong> (từ ${formatMoney(bidder?.cash ?? 0)})</div>
+              <div class="impact-sub" id="auction-loss-sub">${
+                vm.cashAfterBid >= 0
+                  ? `Còn lại: <strong>${formatMoney(vm.cashAfterBid)}</strong> (từ ${formatMoney(bidder?.cash ?? 0)})`
+                  : `<span class="text-expense">Thiếu <strong>${formatMoney(Math.abs(vm.cashAfterBid))}</strong> (chỉ có ${formatMoney(bidder?.cash ?? 0)})</span>`
+              }</div>
             </div>
           </div>
           <div class="modal-actions">
@@ -3480,42 +3482,44 @@ export class HudOverlay {
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
-        <div class="modal-card xl">
-          <div class="dialog-tile-banner" style="background:${vm.color};">
-            <div>
-              <div class="dialog-banner-eyebrow">
-                ${svgIcon('gavel', 15)} ${vm.isBankruptcyAuction ? `ĐẤU GIÁ PHÁ SẢN${vm.remainingQueueCount > 0 ? ` • còn ${vm.remainingQueueCount} ô chờ` : ''}` : 'PHIÊN ĐẤU GIÁ CÔNG KHAI'}
+        <div class="modal-card xl dialog-v2 dialog-auction">
+          <div class="dialog-v2-head head-auction">
+            <div class="dialog-v2-head-left">
+              <div class="dialog-v2-hero-icon">${svgIcon('gavel', 32)}</div>
+              <div>
+                <div class="dialog-banner-eyebrow">
+                  ${vm.isBankruptcyAuction ? `ĐẤU GIÁ PHÁ SẢN${vm.remainingQueueCount > 0 ? ` • còn ${vm.remainingQueueCount}` : ''}` : 'ĐẤU GIÁ'} • ${escapeHtml(vm.groupLabel)}
+                </div>
+                <h2 class="dialog-banner-title">${escapeHtml(vm.tileName)}</h2>
               </div>
-              <h2 class="dialog-banner-title">${escapeHtml(vm.tileName)} <span class="dialog-banner-sub">• ${escapeHtml(vm.groupLabel)}</span></h2>
             </div>
-            <div class="dialog-banner-price">
-              <div>Giá niêm yết</div>
+            <div class="dialog-v2-price-chip">
+              <span>Giá gốc</span>
               <strong>${formatMoney(vm.listedPrice)}</strong>
             </div>
           </div>
 
           <div class="auction-meta-strip">
             <div class="auction-meta-box">
-              <span class="meta-label">Giá cao nhất hiện tại</span>
-              <strong class="meta-value">${vm.highestBid > 0 ? formatMoney(vm.highestBid) : 'Chưa có giá'}</strong>
-              <span class="meta-sub">${vm.highestBidderName ? `bởi ${escapeHtml(vm.highestBidderName)}` : 'Mở giá từ 1 tr'}</span>
+              <span class="meta-label">Cao nhất</span>
+              <strong class="meta-value">${vm.highestBid > 0 ? formatMoney(vm.highestBid) : '—'}</strong>
+              <span class="meta-sub">${vm.highestBidderName ? escapeHtml(vm.highestBidderName) : 'Từ 1 tr'}</span>
             </div>
             <div class="auction-meta-box">
-              <span class="meta-label">Người đang ra giá</span>
+              <span class="meta-label">Đang trả</span>
               <strong class="meta-value" style="color:${bidderColor};">${bidder ? escapeHtml(bidder.name) : '—'}</strong>
-              <span class="meta-sub">Tiền mặt: ${bidder ? formatMoney(bidder.cash) : '0 tr'}</span>
+              <span class="meta-sub">${fluentImg('coin', 14)} ${bidder ? formatMoney(bidder.cash) : '0 tr'}</span>
             </div>
             <div class="auction-meta-box meta-box-wide">
-              <span class="meta-label">Thông tin tiền thuê</span>
+              <span class="meta-label">Tiền thuê</span>
               <span class="meta-desc">${escapeHtml(vm.baseRentLabel)}</span>
             </div>
           </div>
 
           <div class="auction-participants-grid">${participantsHtml}</div>
 
-          <div class="auction-history-box">
-            <div class="auction-history-title">Diễn biến phiên đấu giá</div>
-            <div class="auction-history-list">${historyHtml}</div>
+          <div class="auction-history-box auction-history-compact">
+            <div class="auction-history-list auction-history-chips">${historyHtml}</div>
           </div>
 
           ${footerAreaHtml}
@@ -3561,7 +3565,10 @@ export class HudOverlay {
       if (lossMain) lossMain.innerHTML = `Trừ <strong class="text-expense">${check.bid} tr</strong> tiền mặt`;
       const lossSub = this.modalHost.querySelector('#auction-loss-sub');
       if (lossSub) {
-        lossSub.innerHTML = `Còn lại: <strong>${formatMoney(check.cashAfter)}</strong> (từ ${formatMoney(bidder.cash)})`;
+        lossSub.innerHTML =
+          check.cashAfter >= 0
+            ? `Còn lại: <strong>${formatMoney(check.cashAfter)}</strong> (từ ${formatMoney(bidder.cash)})`
+            : `<span class="text-expense">Thiếu <strong>${formatMoney(Math.abs(check.cashAfter))}</strong> (chỉ có ${formatMoney(bidder.cash)})</span>`;
       }
     };
 
@@ -3669,7 +3676,7 @@ export class HudOverlay {
               ((state.properties[gt.index]?.houses ?? 0) > 0 || state.properties[gt.index]?.hasHotel),
           );
           const lockLabel = hasGroupHouse && isPropertyTile(t)
-            ? `<span class="lock-reason">Bán nhà nhóm ${t.group} trước</span>`
+            ? `<span class="lock-reason">${fluentImg('lock', 12)} ${t.group}</span>`
             : '';
           return `
             <label class="trade-tile-row ${checked ? 'checked' : ''} ${hasGroupHouse ? 'locked' : ''}">
@@ -3715,13 +3722,16 @@ export class HudOverlay {
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
-        <div class="modal-card xl">
-          <div class="dialog-header-row">
-            <div>
-              <h2 class="modal-title" style="text-align:left;">${svgIcon('trade', 15)} Đề nghị đổi đất</h2>
-              <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Chọn đối tác và tài sản muốn trao đổi. Xem kỹ phần Được / Mất trước khi gửi.</p>
+        <div class="modal-card xl dialog-v2 dialog-trade">
+          <div class="dialog-v2-head head-trade">
+            <div class="dialog-v2-head-left">
+              <div class="dialog-v2-hero-icon">${fluentImg('trade', 34)}</div>
+              <div>
+                <div class="dialog-banner-eyebrow">GIAO DỊCH</div>
+                <h2 class="dialog-banner-title">Đổi đất &amp; tiền</h2>
+              </div>
             </div>
-            <button class="btn btn-sm" id="btn-close-trade" type="button">${fromDebt ? '← Quay lại xử lý nợ' : 'Đóng'}</button>
+            <button class="btn btn-sm btn-outline" id="btn-close-trade" type="button">${fromDebt ? '← Xử lý nợ' : 'Đóng'}</button>
           </div>
 
           <div class="trade-partners-row">
@@ -4079,7 +4089,6 @@ export class HudOverlay {
 
   private renderAssetModal(state: GameState, playerId: number, busy: boolean): void {
     const summary = buildAssetSummary(state, playerId);
-    const ch = this.characters[playerId] ?? this.characters[0];
 
     const rowsHtml =
       summary.rows.length === 0
@@ -4134,7 +4143,7 @@ export class HudOverlay {
               }
 
               return `
-                <div class="asset-manage-row ${r.mortgaged ? 'is-mortgaged' : ''}">
+                <div class="asset-manage-row asset-row-colored ${r.mortgaged ? 'is-mortgaged' : ''}" style="--row-color:${r.color};">
                   <div class="asset-manage-left">
                     <div class="asset-manage-title">
                       <span class="prop-dot" style="background:${r.color};"></span>
@@ -4143,7 +4152,6 @@ export class HudOverlay {
                       ${buildText ? `<span class="asset-build-tag">${buildText}</span>` : ''}
                       ${statusBadge}
                     </div>
-                    <div class="asset-manage-impact">${escapeHtml(impactNotes.filter(Boolean).join(' • '))}</div>
                   </div>
                   <div class="asset-manage-actions">${actions.join('')}</div>
                 </div>
@@ -4153,41 +4161,41 @@ export class HudOverlay {
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
-        <div class="modal-card xl">
-          <div class="dialog-header-row">
-            <div style="display:flex;align-items:center;gap:12px;">
-              <img class="header-avatar" src="${this.avatarUris[playerId]}" alt="${escapeHtml(summary.playerName)}" style="border-color:${ch.color};background:${ch.accentColor};" />
+        <div class="modal-card xl dialog-v2 dialog-asset">
+          <div class="dialog-v2-head head-asset">
+            <div class="dialog-v2-head-left">
+              <div class="dialog-v2-hero-icon">${fluentImg('bank', 34)}</div>
               <div>
-                <h2 class="modal-title" style="text-align:left;">${svgIcon('bank', 15)} Thế chấp & Quản lý tài sản</h2>
-                <p class="modal-subtitle" style="text-align:left;margin:2px 0 0;">Của <strong style="color:${ch.color};">${escapeHtml(summary.playerName)}</strong> • Thế chấp nhận 50% giá mua, chuộc lại trả thêm 10% lãi.</p>
+                <div class="dialog-banner-eyebrow">QUẢN LÝ • ${escapeHtml(summary.playerName)}</div>
+                <h2 class="dialog-banner-title">Tài sản &amp; Thế chấp</h2>
               </div>
             </div>
-            <button class="btn btn-sm" id="btn-close-assets" type="button">Đóng</button>
+            <button class="btn btn-sm btn-outline" id="btn-close-assets" type="button">Đóng</button>
           </div>
 
-          <div class="stats-4-grid">
-            <div class="metric-card">
-              <span>Tiền mặt hiện có</span>
-              <strong class="text-income">${formatMoney(summary.cash)}</strong>
+          <div class="stats-4-grid compact-kpi-grid">
+            <div class="metric-card metric-icon-card">
+              ${fluentImg('money_bag', 26)}
+              <div><span>Tiền mặt</span><strong class="text-income">${formatMoney(summary.cash)}</strong></div>
             </div>
-            <div class="metric-card">
-              <span>Tài sản sở hữu</span>
-              <strong>${summary.totalOwned} ô (${summary.mortgagedCount} thế chấp)</strong>
+            <div class="metric-card metric-icon-card">
+              ${fluentImg('house', 26)}
+              <div><span>Sở hữu</span><strong>${summary.totalOwned} ô (${summary.mortgagedCount} TC)</strong></div>
             </div>
-            <div class="metric-card">
-              <span>Có thể thế chấp ngay</span>
-              <strong class="${summary.immediateMortgageTotal > 0 ? 'text-income' : ''}">${summary.immediateMortgageTotal > 0 ? `+${formatMoney(summary.immediateMortgageTotal)}` : '0 tr'}</strong>
+            <div class="metric-card metric-icon-card">
+              ${fluentImg('coin', 26)}
+              <div><span>Thế chấp tối đa</span><strong class="${summary.immediateMortgageTotal > 0 ? 'text-income' : ''}">${summary.immediateMortgageTotal > 0 ? `+${formatMoney(summary.immediateMortgageTotal)}` : '0 tr'}</strong></div>
             </div>
-            <div class="metric-card">
-              <span>Tổng cần để chuộc hết</span>
-              <strong class="${summary.totalUnmortgageCost > 0 ? 'text-expense' : ''}">${summary.totalUnmortgageCost > 0 ? `-${formatMoney(summary.totalUnmortgageCost)}` : '0 tr'}</strong>
+            <div class="metric-card metric-icon-card">
+              ${fluentImg('lock', 26)}
+              <div><span>Chuộc hết</span><strong class="${summary.totalUnmortgageCost > 0 ? 'text-expense' : ''}">${summary.totalUnmortgageCost > 0 ? `-${formatMoney(summary.totalUnmortgageCost)}` : '0 tr'}</strong></div>
             </div>
           </div>
 
           <div class="asset-manage-list">${rowsHtml}</div>
 
           <div class="modal-actions">
-            <button class="btn btn-primary" id="btn-assets-open-trade" type="button">${svgIcon('trade', 15)} Mở đổi đất</button>
+            <button class="btn btn-primary" id="btn-assets-open-trade" type="button">${fluentImg('trade', 18)} Đổi đất</button>
           </div>
         </div>
       </div>
@@ -4242,7 +4250,6 @@ export class HudOverlay {
     const creditor =
       debt.creditorId !== null ? state.players.find((p) => p.id === debt.creditorId) ?? null : null;
     const debtorCh = this.characters[debtor.id] ?? this.characters[0];
-    const creditorCh = creditor ? this.characters[creditor.id] ?? this.characters[0] : null;
     const canPay = debtor.cash >= debt.amount;
     const diff = debtor.cash - debt.amount;
     const summary = buildAssetSummary(state, debtor.id);
@@ -4281,45 +4288,34 @@ export class HudOverlay {
         ? `<div class="debt-locked-note">Không thể thanh lý ngay: ${lockedRows.map((r) => `${escapeHtml(r.name)} (${r.mortgaged ? 'đã thế chấp' : escapeHtml(r.mortgageDisabledReason ?? 'đang khóa')})`).join(' • ')}</div>`
         : '';
 
+    const debtPct = debt.amount > 0 ? Math.max(0, Math.min(100, Math.round((debtor.cash / debt.amount) * 100))) : 100;
+
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
-        <div class="modal-card xl">
-          <div class="dialog-debt-banner">
-            <div class="debt-parties">
-              <img class="header-avatar" src="${this.avatarUris[debtor.id]}" alt="${escapeHtml(debtor.name)}" style="border-color:${debtorCh.color};background:${debtorCh.accentColor};" />
+        <div class="modal-card xl dialog-v2 dialog-debt">
+          <div class="dialog-v2-head head-debt">
+            <div class="dialog-v2-head-left">
+              <div class="dialog-v2-hero-icon">${fluentImg('money_wing', 34)}</div>
               <div>
-                <div class="dialog-banner-eyebrow">${svgIcon('warn', 15)} XỬ LÝ KHOẢN NỢ ${state.pendingDebts.length > 1 ? `(1/${state.pendingDebts.length} khoản đang chờ)` : ''}</div>
-                <h2 class="dialog-banner-title">${escapeHtml(debtor.name)} nợ ${creditor ? escapeHtml(creditor.name) : 'Ngân hàng'}</h2>
-                <div class="dialog-banner-sub">Lý do: ${escapeHtml(debt.reason)}</div>
+                <div class="dialog-banner-eyebrow">XỬ LÝ NỢ ${state.pendingDebts.length > 1 ? `(1/${state.pendingDebts.length})` : ''} • ${escapeHtml(debt.reason)}</div>
+                <h2 class="dialog-banner-title">${escapeHtml(debtor.name)} → ${creditor ? escapeHtml(creditor.name) : 'Ngân hàng'}</h2>
               </div>
             </div>
-            ${
-              creditor && creditorCh
-                ? `<div class="debt-creditor-badge">
-                    <span>Chủ nợ</span>
-                    <strong style="color:#ffffff;">${escapeHtml(creditor.name)}</strong>
-                  </div>`
-                : `<div class="debt-creditor-badge"><span>Chủ nợ</span><strong>Ngân hàng</strong></div>`
-            }
+            <div class="dialog-v2-price-chip is-danger">
+              <span>Cần trả</span>
+              <strong>-${formatMoney(debt.amount)}</strong>
+            </div>
           </div>
 
-          <div class="stats-4-grid">
-            <div class="metric-card">
-              <span>Cần trả</span>
-              <strong class="text-expense">-${formatMoney(debt.amount)}</strong>
+          <div class="debt-progress-box ${canPay ? 'is-ready' : 'is-short'}">
+            <div class="debt-progress-meta">
+              <span>${fluentImg('money_bag', 20)} <strong>${formatMoney(debtor.cash)}</strong> / <strong>${formatMoney(debt.amount)}</strong></span>
+              <strong>${canPay ? `Dư +${formatMoney(diff)}` : `Thiếu ${formatMoney(Math.abs(diff))}`}</strong>
             </div>
-            <div class="metric-card">
-              <span>Tiền mặt hiện có</span>
-              <strong class="${canPay ? 'text-income' : 'text-expense'}">${formatMoney(debtor.cash)}</strong>
+            <div class="debt-progress-track">
+              <div class="debt-progress-fill" style="width:${debtPct}%;"></div>
             </div>
-            <div class="metric-card">
-              <span>${canPay ? 'Sau khi trả còn' : 'Còn thiếu'}</span>
-              <strong class="${canPay ? 'text-income' : 'text-expense'}">${canPay ? formatMoney(diff) : formatMoney(Math.abs(diff))}</strong>
-            </div>
-            <div class="metric-card">
-              <span>Thanh lý hết thu thêm</span>
-              <strong>+${formatMoney(summary.maxLiquidatableCash)}</strong>
-            </div>
+            <div class="debt-progress-sub">Xoay thêm tối đa: <strong>+${formatMoney(summary.maxLiquidatableCash)}</strong></div>
           </div>
 
           ${
@@ -5015,18 +5011,31 @@ export class HudOverlay {
       const optionsHtml = pending.options
         .map((cid: TacticCardId) => {
           const card = TACTIC_CARDS[cid];
+          const tFluent: FluentIconName =
+            cid === 'half_rent' ? 'shield' : cid === 'step_adjust' ? 'compass' : 'hourglass';
+          const shortEffect =
+            cid === 'half_rent'
+              ? 'Giảm 50% tiền thuê\n1 lần trả'
+              : cid === 'step_adjust'
+                ? 'Chỉnh +1 hoặc −1\nbước xúc xắc'
+                : 'Hoãn trả nợ\n2 vòng liền';
+          const bandClass =
+            cid === 'half_rent'
+              ? 'band-blue'
+              : cid === 'step_adjust'
+                ? 'band-orange'
+                : 'band-violet';
           return `
             <button
-              class="tactic-option-card"
+              class="tactic-playing-card ${bandClass}"
               type="button"
               data-pick-tactic="${cid}"
               ${busy || isAiTurn ? 'disabled' : ''}
             >
-              <div class="tactic-opt-head">
-                <strong>${iconForSymbol(card.icon, 18)} ${escapeHtml(card.name)}</strong>
-              </div>
-              <div class="tactic-opt-note">${escapeHtml(card.description)}</div>
-              <div class="tactic-opt-hint">${escapeHtml(card.usageHint)}</div>
+              <span class="tactic-card-band">MƯU KẾ</span>
+              <div class="tactic-card-art">${fluentImg(tFluent, 58)}</div>
+              <strong class="tactic-card-name">${escapeHtml(card.name)}</strong>
+              <span class="tactic-card-effect">${escapeHtml(shortEffect).replace('\n', '<br/>')}</span>
             </button>
           `;
         })
@@ -5034,16 +5043,22 @@ export class HudOverlay {
 
       this.modalHost.innerHTML = `
         <div class="modal-backdrop hud-interactive">
-          <div class="modal-card wide">
-            <h2 class="modal-title">${svgIcon('card', 15)} Chọn thẻ mưu kế</h2>
-            <p class="modal-subtitle">
-              <strong style="color:${ch.color};">${escapeHtml(player.name)}</strong> vừa đi qua Xuất phát! Chọn 1 trong 3 thẻ mưu kế (${player.tacticCards.length}/${TACTIC_RULES.maxCards} ô đang dùng).
-            </p>
+          <div class="modal-card wide dialog-v2 dialog-tactic">
+            <div class="dialog-v2-head head-tactic">
+              <div class="dialog-v2-head-left">
+                <div class="dialog-v2-hero-icon">${fluentImg('card', 34)}</div>
+                <div>
+                  <div class="dialog-banner-eyebrow">QUA XUẤT PHÁT • ${escapeHtml(player.name)}</div>
+                  <h2 class="dialog-banner-title">Chọn 1 lá bài (${player.tacticCards.length}/${TACTIC_RULES.maxCards})</h2>
+                </div>
+              </div>
+              <span class="tactic-head-badge" style="color:${ch.color};background:${ch.accentColor};">${escapeHtml(ch.ownerMark)}</span>
+            </div>
             ${replaceHtml}
-            <div class="tactic-options-grid">${optionsHtml}</div>
+            <div class="tactic-cards-row">${optionsHtml}</div>
             ${
               isAiTurn
-                ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Đang chờ ${escapeHtml(player.name)} chọn thẻ mưu kế...</div>`
+                ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Chờ ${escapeHtml(player.name)} chọn...</div>`
                 : `<div class="modal-actions">
                     <button class="btn btn-outline" id="btn-skip-tactic" type="button" ${busy ? 'disabled' : ''}>Bỏ qua</button>
                   </div>`
