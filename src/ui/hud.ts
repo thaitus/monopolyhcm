@@ -217,6 +217,7 @@ export class HudOverlay {
   private logUnreadCount = 0;
   private lastCashByPlayer: number[] | null = null;
   private lastTurnForFloatingCash = -1;
+  private cashAnimGen = 0;
   private rollingCashTimers = new Map<number, { rafId: number | null; guard: AnimationGuard }>();
   private customBidAmount: number | null = null;
   private lastAuctionKey: string | null = null;
@@ -1564,6 +1565,7 @@ export class HudOverlay {
   }
 
   private clearRollingCashTimers(): void {
+    this.cashAnimGen += 1;
     this.rollingCashTimers.forEach(({ rafId, guard }) => {
       if (rafId !== null && typeof window !== 'undefined') {
         window.cancelAnimationFrame(rafId);
@@ -1579,6 +1581,7 @@ export class HudOverlay {
     toX: number,
     toY: number,
     count: number,
+    onFirstCoinArrive?: () => void,
   ): void {
     if (!this.floatingLayer) return;
     const speed = this.lastSpeedMultiplier;
@@ -1589,12 +1592,14 @@ export class HudOverlay {
     const arcHeight = Math.min(130, Math.max(55, Math.hypot(dx, dy) * 0.22));
     const ctrlX = (fromX + toX) / 2;
     const ctrlY = Math.min(fromY, toY) - arcHeight;
+    let firstNotified = false;
 
     for (let i = 0; i < count; i += 1) {
       const delay = i * stagger;
+      const isFirst = i === 0;
       const coin = document.createElement('div');
       coin.className = 'flying-coin';
-      coin.innerHTML = fluentImg('coin', 24);
+      coin.innerHTML = fluentImg('coin', 34);
       coin.style.left = `${fromX}px`;
       coin.style.top = `${fromY}px`;
       coin.style.opacity = '0';
@@ -1615,7 +1620,12 @@ export class HudOverlay {
       };
 
       const guard = createAnimationGuard(
-        () => undefined,
+        () => {
+          if (isFirst && !firstNotified) {
+            firstNotified = true;
+            onFirstCoinArrive?.();
+          }
+        },
         delay + duration + 220,
         cleanup,
         (cb, ms) => window.setTimeout(cb, ms),
@@ -1633,10 +1643,10 @@ export class HudOverlay {
           const inv = 1 - t;
           const x = inv * inv * fromX + 2 * inv * t * ctrlX + t * t * toX;
           const y = inv * inv * fromY + 2 * inv * t * ctrlY + t * t * toY;
-          const scale = 0.78 + Math.sin(t * Math.PI) * 0.34;
+          const scale = 0.85 + Math.sin(t * Math.PI) * 0.38;
           coin.style.left = `${x}px`;
           coin.style.top = `${y}px`;
-          coin.style.opacity = t > 0.88 ? String(Math.max(0, (1 - t) / 0.12)) : '1';
+          coin.style.opacity = t > 0.9 ? String(Math.max(0, (1 - t) / 0.1)) : '1';
           coin.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(2)})`;
           if (t < 1) {
             rafId = window.requestAnimationFrame(step);
@@ -1647,6 +1657,43 @@ export class HudOverlay {
         rafId = window.requestAnimationFrame(step);
       }, delay);
     }
+  }
+
+  private spawnFloatingPopAtAnchor(playerId: number, delta: number): void {
+    if (!this.floatingLayer) return;
+    const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${playerId}"]`);
+    if (!anchor) return;
+    const rootRect = this.root.getBoundingClientRect();
+    const scaleX = rootRect.width > 0 ? this.root.clientWidth / rootRect.width : 1;
+    const scaleY = rootRect.height > 0 ? this.root.clientHeight / rootRect.height : 1;
+    const aRect = anchor.getBoundingClientRect();
+    const x = (aRect.left + aRect.width / 2 - rootRect.left) * scaleX;
+    const y = (aRect.top - rootRect.top) * scaleY;
+
+    const el = document.createElement('div');
+    el.className = `floating-cash-pop ${delta > 0 ? 'is-income' : 'is-expense'}`;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    const sign = delta > 0 ? '+' : '';
+    el.innerHTML = `${fluentImg('coin', 20)} <span>${sign}${delta.toLocaleString('vi-VN')}</span>`;
+    this.floatingLayer.appendChild(el);
+
+    const duration = scaleAnimationDuration(1100, this.lastSpeedMultiplier, 320);
+    el.style.animationDuration = `${duration}ms`;
+    window.setTimeout(() => {
+      el.remove();
+    }, duration + 80);
+  }
+
+  private triggerCashAnchorHitPulse(playerId: number): void {
+    const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${playerId}"]`);
+    if (!anchor) return;
+    anchor.classList.remove('coin-hit-pulse');
+    void anchor.offsetWidth;
+    anchor.classList.add('coin-hit-pulse');
+    window.setTimeout(() => {
+      anchor.classList.remove('coin-hit-pulse');
+    }, 360);
   }
 
   private animateCashCounter(playerId: number, fromCash: number, toCash: number): void {
@@ -1738,44 +1785,100 @@ export class HudOverlay {
         if (delta === 0) return;
         if (delta < 0) payers.push(player.id);
         if (delta > 0) receivers.push(player.id);
+      });
 
-        const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${player.id}"]`);
-        if (!anchor) return;
-        const aRect = anchor.getBoundingClientRect();
-        const x = (aRect.left + aRect.width / 2 - rootRect.left) * scaleX;
-        const y = (aRect.top - rootRect.top) * scaleY;
+      const hasTransfer = payers.length > 0 && receivers.length > 0;
+      const delayedReceivers = new Set<number>();
 
-        const el = document.createElement('div');
-        el.className = `floating-cash-pop ${delta > 0 ? 'is-income' : 'is-expense'}`;
-        el.style.left = `${x}px`;
-        el.style.top = `${y}px`;
-        const sign = delta > 0 ? '+' : '';
-        el.innerHTML = `${fluentImg('coin', 20)} <span>${sign}${delta.toLocaleString('vi-VN')}</span>`;
-        this.floatingLayer.appendChild(el);
+      if (hasTransfer) {
+        for (const receiverId of receivers) {
+          delayedReceivers.add(receiverId);
+          // Giữ số cũ của người nhận cho tới khi xu chạm thẻ
+          const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${receiverId}"]`);
+          const valueEl = anchor?.querySelector<HTMLElement>('.stat-value.cash');
+          if (valueEl) {
+            valueEl.textContent = this.lastCashByPlayer[receiverId].toLocaleString('vi-VN');
+          }
+        }
+      }
 
-        const duration = scaleAnimationDuration(1100, this.lastSpeedMultiplier, 320);
-        el.style.animationDuration = `${duration}ms`;
-        window.setTimeout(() => {
-          el.remove();
-        }, duration + 80);
+      // Luôn chạy ngay với người trả và các giao dịch một chiều (ngân hàng/thuế/+200)
+      state.players.forEach((player, idx) => {
+        const prev = this.lastCashByPlayer![idx];
+        const delta = player.cash - prev;
+        if (delta === 0) return;
+        if (delayedReceivers.has(player.id)) return;
 
+        this.spawnFloatingPopAtAnchor(player.id, delta);
         this.animateCashCounter(player.id, prev, player.cash);
       });
 
-      // Xu vàng bay vòng cung từ người trả sang người nhận (3–6 đồng xu)
-      if (payers.length > 0 && receivers.length > 0) {
+      // Xu vàng to, rõ bay vòng cung; tiền & badge của người nhận chỉ chạy khi xu chạm thẻ
+      if (hasTransfer) {
+        const myGen = this.cashAnimGen;
+        const startedReceivers = new Set<number>();
+        const prevCashSnapshot = [...this.lastCashByPlayer];
+        const nextCashSnapshot = state.players.map((p) => p.cash);
         const maxPairs = Math.min(3, payers.length * receivers.length);
         let spawned = 0;
+
+        const startReceiverEffect = (receiverId: number): void => {
+          if (myGen !== this.cashAnimGen) return;
+          if (startedReceivers.has(receiverId)) return;
+          startedReceivers.add(receiverId);
+          const prev = prevCashSnapshot[receiverId];
+          const next = nextCashSnapshot[receiverId];
+          const delta = next - prev;
+          if (delta === 0) return;
+          this.triggerCashAnchorHitPulse(receiverId);
+          this.spawnFloatingPopAtAnchor(receiverId, delta);
+          this.animateCashCounter(receiverId, prev, next);
+        };
+
         for (const payerId of payers) {
           for (const receiverId of receivers) {
             if (spawned >= maxPairs) break;
             const fromPos = getAnchorCenter(payerId);
             const toPos = getAnchorCenter(receiverId);
-            if (!fromPos || !toPos) continue;
-            const delta = Math.abs(state.players[receiverId].cash - this.lastCashByPlayer[receiverId]);
+            if (!fromPos || !toPos) {
+              startReceiverEffect(receiverId);
+              continue;
+            }
+            const delta = Math.abs(nextCashSnapshot[receiverId] - prevCashSnapshot[receiverId]);
             const coinCount = delta >= 400 ? 6 : delta >= 150 ? 5 : 4;
-            this.spawnFlyingCoins(fromPos.x, fromPos.y, toPos.x, toPos.y, coinCount);
+            this.spawnFlyingCoins(fromPos.x, fromPos.y, toPos.x, toPos.y, coinCount, () => {
+              startReceiverEffect(receiverId);
+            });
             spawned += 1;
+          }
+        }
+
+        // Bảo hiểm cho người nhận không nằm trong cặp maxPairs
+        for (const receiverId of receivers) {
+          if (!startedReceivers.has(receiverId)) {
+            const isSpawned = spawned > 0;
+            if (!isSpawned) {
+              startReceiverEffect(receiverId);
+            } else {
+              // Vẫn đảm bảo số tiền người nhận được cập nhật sau khi lượt bay đầu tiên xong
+              const delay = scaleAnimationDuration(750, this.lastSpeedMultiplier, 180) + 20;
+              const entry = {
+                rafId: null as number | null,
+                guard: createAnimationGuard(
+                  () => {
+                    this.rollingCashTimers.delete(receiverId);
+                    startReceiverEffect(receiverId);
+                  },
+                  delay,
+                  undefined,
+                  (cb, ms) => window.setTimeout(cb, ms),
+                  (id) => window.clearTimeout(id),
+                ),
+              };
+              if (!this.rollingCashTimers.has(receiverId)) {
+                this.rollingCashTimers.set(receiverId, entry);
+              }
+            }
           }
         }
       }
@@ -3053,6 +3156,8 @@ export class HudOverlay {
     }
 
     if (state.phase === 'tactic_choice' && state.pendingTacticOffer) {
+      // Đợi quân cờ đáp và chữ +200 ở ô Xuất phát hiển thị xong rồi mới mở modal
+      if (busy) return;
       const p = state.pendingTacticOffer;
       const holder = state.players.find((pl) => pl.id === p.playerId);
       const sig = `tactic_choice:${state.turn}:${p.playerId}:${holder?.tacticCards.join(',') ?? ''}:${busy}:${isAiTurn}`;

@@ -36,6 +36,7 @@ import {
   type AiTurnMemory,
 } from '../ai';
 import { BoardScene } from './BoardScene';
+import { scaleAnimationDuration } from './animationGuard';
 import { STAGE_HEIGHT, STAGE_WIDTH, computeStageFit } from './layout';
 import { shouldAutoCloseCardOnTurnChange } from '../ui/dialogModels';
 import { readThemeTokens } from '../ui/theme';
@@ -785,6 +786,17 @@ export class GameController {
 
       await this.scene.animateMoveOnly(prevState, this.state, playerId);
 
+      if (
+        !this.skipAnimations &&
+        prevState.phase !== 'tactic_choice' &&
+        this.state.phase === 'tactic_choice' &&
+        newLogs.some((entry) => entry.type === 'move' && entry.message.includes('Xuất phát'))
+      ) {
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, scaleAnimationDuration(400, this.speedMultiplier, 160));
+        });
+      }
+
       this.busy = false;
       if (newCardLogged && this.state.lastDrawnCardId) {
         this.showCardToast(this.state.lastDrawnCardId);
@@ -809,6 +821,17 @@ export class GameController {
         await this.scene.animateMoveOnly(prevState, this.state, playerId);
       } else {
         await this.scene.animateDiceAndMove(prevState, this.state, playerId);
+      }
+
+      if (
+        !this.skipAnimations &&
+        prevState.phase !== 'tactic_choice' &&
+        this.state.phase === 'tactic_choice' &&
+        newLogs.some((entry) => entry.type === 'move' && entry.message.includes('Xuất phát'))
+      ) {
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, scaleAnimationDuration(400, this.speedMultiplier, 160));
+        });
       }
 
       this.busy = false;

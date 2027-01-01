@@ -499,25 +499,29 @@ export class BoardScene extends Phaser.Scene {
   private spawnDoubleGoldFlash(): void {
     if (this.shouldSkipAnimations()) return;
     const { x, y, w, h } = DICE_TRAY_RECT;
-    const dur = scaleAnimationDuration(650, this.speedMultiplier, 140);
+    const holdDur = scaleAnimationDuration(260, this.speedMultiplier, 50);
+    const fadeDur = scaleAnimationDuration(920, this.speedMultiplier, 180);
     const glow = this.add.graphics();
     glow.setDepth(7);
-    glow.lineStyle(6, 0xf2a900, 1);
-    glow.strokeRoundedRect(x - 2, y - 2, w + 4, h + 4, 24);
-    glow.lineStyle(2.5, 0xfef08a, 0.95);
-    glow.strokeRoundedRect(x + 2, y + 2, w - 4, h - 4, 20);
+    glow.lineStyle(12, 0xf59e0b, 0.45);
+    glow.strokeRoundedRect(x - 4, y - 4, w + 8, h + 8, 26);
+    glow.lineStyle(7, 0xf2a900, 1);
+    glow.strokeRoundedRect(x - 1, y - 1, w + 2, h + 2, 23);
+    glow.lineStyle(3, 0xfef08a, 1);
+    glow.strokeRoundedRect(x + 3, y + 3, w - 6, h - 6, 19);
 
     const tw = this.tweens.add({
       targets: glow,
       alpha: { from: 1, to: 0 },
-      duration: dur,
-      ease: 'Cubic.Out',
+      delay: holdDur,
+      duration: fadeDur,
+      ease: 'Cubic.In',
       onComplete: () => guard.finish(),
     });
 
     const guard = createAnimationGuard(
       () => undefined,
-      dur + 200,
+      holdDur + fadeDur + 220,
       () => {
         tw.stop();
         glow.destroy();
@@ -578,18 +582,24 @@ export class BoardScene extends Phaser.Scene {
     (dropObj as Phaser.GameObjects.Image).setDepth(25);
     this.spawnSmokePuff(targetX, targetY + 4, builtHotel ? 8 : 6, builtHotel ? 18 : 13);
 
-    // Tô sáng viền ô vừa xây để người chơi nhận ra ngay
+    // Tô sáng viền ô vừa xây đậm và giữ lâu hơn chút để người chơi nhận ra ngay
     const highlightColor = builtHotel ? 0xdc2626 : 0x16a34a;
-    const highlightDur = scaleAnimationDuration(950, speed, 200);
+    const highlightHold = scaleAnimationDuration(280, speed, 50);
+    const highlightDur = scaleAnimationDuration(1200, speed, 240);
     const tileGlow = this.add.graphics();
     tileGlow.setDepth(18);
-    tileGlow.lineStyle(5, highlightColor, 0.95);
-    tileGlow.strokeRoundedRect(rect.x + 2, rect.y + 2, rect.w - 4, rect.h - 4, 4);
+    tileGlow.fillStyle(highlightColor, 0.16);
+    tileGlow.fillRoundedRect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2, 5);
+    tileGlow.lineStyle(9, highlightColor, 0.42);
+    tileGlow.strokeRoundedRect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2, 5);
+    tileGlow.lineStyle(5.5, highlightColor, 1);
+    tileGlow.strokeRoundedRect(rect.x + 2.5, rect.y + 2.5, rect.w - 5, rect.h - 5, 4);
     const glowTw = this.tweens.add({
       targets: tileGlow,
       alpha: { from: 1, to: 0 },
+      delay: highlightHold,
       duration: highlightDur,
-      ease: 'Cubic.Out',
+      ease: 'Cubic.In',
     });
 
     if (builtHotel) {
@@ -611,7 +621,7 @@ export class BoardScene extends Phaser.Scene {
 
     createAnimationGuard(
       () => undefined,
-      Math.max(dropDur, highlightDur) + 260,
+      Math.max(dropDur, highlightHold + highlightDur) + 260,
       () => {
         tw.stop();
         glowTw.stop();
@@ -1351,15 +1361,15 @@ export class BoardScene extends Phaser.Scene {
 
     return new Promise((resolve) => {
       let tick = 0;
-      const maxTicks = 8;
+      const maxTicks = 6;
       let timer: Phaser.Time.TimerEvent | null = null;
       let squashTween: Phaser.Tweens.Tween | null = null;
       let settleTween: Phaser.Tweens.Tween | null = null;
 
       const speed = this.speedMultiplier;
-      const tickDelay = scaleAnimationDuration(60, speed, 16);
-      const squashDuration = scaleAnimationDuration(140, speed, 36);
-      const fallbackMs = Math.max(280, tickDelay * (maxTicks + 1) + squashDuration + 420);
+      const tickDelay = scaleAnimationDuration(50, speed, 16);
+      const squashDuration = scaleAnimationDuration(130, speed, 36);
+      const fallbackMs = Math.max(260, tickDelay * (maxTicks + 1) + squashDuration + 420);
 
       const guard = createAnimationGuard(
         () => resolve(),
