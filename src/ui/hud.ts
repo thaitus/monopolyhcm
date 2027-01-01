@@ -103,6 +103,12 @@ import {
   shouldClearModalHost,
   shouldHideTileDrawer,
 } from './dialogModels';
+import {
+  createAnimationGuard,
+  interpolateCashValue,
+  scaleAnimationDuration,
+  type AnimationGuard,
+} from '../game/animationGuard';
 
 export interface TradeFeedbackState {
   partnerId: number;
@@ -211,6 +217,7 @@ export class HudOverlay {
   private logUnreadCount = 0;
   private lastCashByPlayer: number[] | null = null;
   private lastTurnForFloatingCash = -1;
+  private rollingCashTimers = new Map<number, { rafId: number | null; guard: AnimationGuard }>();
   private customBidAmount: number | null = null;
   private lastAuctionKey: string | null = null;
   private assetModalOpen = false;
@@ -281,6 +288,9 @@ export class HudOverlay {
     });
     this.avatarUris = this.expressionAvatarUris.map((m) => m.neutral);
     this.lastLogLength = -1;
+    this.logUnreadCount = 0;
+    this.logPopoverOpen = false;
+    this.updateLogPopoverVisibility();
   }
 
   isSaveModalOpen(): boolean {
@@ -323,6 +333,7 @@ export class HudOverlay {
     this.lastLogLength = -1;
     this.lastCashByPlayer = null;
     this.lastTurnForFloatingCash = -1;
+    this.clearRollingCashTimers();
     this.logPopoverOpen = false;
     this.logUnreadCount = 0;
     this.updateLogPopoverVisibility();
@@ -935,6 +946,9 @@ export class HudOverlay {
       this.modalRenderSignature = '';
       this.modalHost.innerHTML = '';
       this.lastLogLength = 0;
+      this.logUnreadCount = 0;
+      this.logPopoverOpen = false;
+      this.updateLogPopoverVisibility();
       if (startPayload) {
         this.callbacks.onStartGame(startPayload);
       }
@@ -1549,6 +1563,139 @@ export class HudOverlay {
     return '';
   }
 
+  private clearRollingCashTimers(): void {
+    this.rollingCashTimers.forEach(({ rafId, guard }) => {
+      if (rafId !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(rafId);
+      }
+      guard.finish();
+    });
+    this.rollingCashTimers.clear();
+  }
+
+  private spawnFlyingCoins(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    count: number,
+  ): void {
+    if (!this.floatingLayer) return;
+    const speed = this.lastSpeedMultiplier;
+    const duration = scaleAnimationDuration(750, speed, 180);
+    const stagger = scaleAnimationDuration(55, speed, 14);
+    const dx = toX - fromX;
+    const dy = toY - fromY;
+    const arcHeight = Math.min(130, Math.max(55, Math.hypot(dx, dy) * 0.22));
+    const ctrlX = (fromX + toX) / 2;
+    const ctrlY = Math.min(fromY, toY) - arcHeight;
+
+    for (let i = 0; i < count; i += 1) {
+      const delay = i * stagger;
+      const coin = document.createElement('div');
+      coin.className = 'flying-coin';
+      coin.innerHTML = fluentImg('coin', 24);
+      coin.style.left = `${fromX}px`;
+      coin.style.top = `${fromY}px`;
+      coin.style.opacity = '0';
+      this.floatingLayer.appendChild(coin);
+
+      let rafId: number | null = null;
+      let startTimer: number | null = null;
+      const cleanup = (): void => {
+        if (startTimer !== null) {
+          window.clearTimeout(startTimer);
+          startTimer = null;
+        }
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        coin.remove();
+      };
+
+      const guard = createAnimationGuard(
+        () => undefined,
+        delay + duration + 220,
+        cleanup,
+        (cb, ms) => window.setTimeout(cb, ms),
+        (id) => window.clearTimeout(id),
+      );
+
+      startTimer = window.setTimeout(() => {
+        startTimer = null;
+        if (guard.isFinished()) return;
+        const startTime = performance.now();
+        const step = (now: number): void => {
+          if (guard.isFinished()) return;
+          const t = Math.min(1, (now - startTime) / duration);
+          // Quadratic Bezier curve from payer -> control -> receiver
+          const inv = 1 - t;
+          const x = inv * inv * fromX + 2 * inv * t * ctrlX + t * t * toX;
+          const y = inv * inv * fromY + 2 * inv * t * ctrlY + t * t * toY;
+          const scale = 0.78 + Math.sin(t * Math.PI) * 0.34;
+          coin.style.left = `${x}px`;
+          coin.style.top = `${y}px`;
+          coin.style.opacity = t > 0.88 ? String(Math.max(0, (1 - t) / 0.12)) : '1';
+          coin.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(2)})`;
+          if (t < 1) {
+            rafId = window.requestAnimationFrame(step);
+          } else {
+            guard.finish();
+          }
+        };
+        rafId = window.requestAnimationFrame(step);
+      }, delay);
+    }
+  }
+
+  private animateCashCounter(playerId: number, fromCash: number, toCash: number): void {
+    const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${playerId}"]`);
+    const valueEl = anchor?.querySelector<HTMLElement>('.stat-value.cash');
+    if (!valueEl) return;
+
+    const duration = scaleAnimationDuration(650, this.lastSpeedMultiplier, 120);
+    const startTime = performance.now();
+    let rafId: number | null = null;
+    valueEl.textContent = fromCash.toLocaleString('vi-VN');
+
+    const guard = createAnimationGuard(
+      () => {
+        this.rollingCashTimers.delete(playerId);
+      },
+      duration + 160,
+      () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        valueEl.textContent = toCash.toLocaleString('vi-VN');
+      },
+      (cb, ms) => window.setTimeout(cb, ms),
+      (id) => window.clearTimeout(id),
+    );
+
+    const entry = { rafId: null as number | null, guard };
+    this.rollingCashTimers.set(playerId, entry);
+
+    const step = (now: number): void => {
+      if (guard.isFinished()) return;
+      const rawT = Math.min(1, (now - startTime) / duration);
+      // Ease-out cubic: nhanh đầu, chậm dần về đúng số đích
+      const eased = 1 - Math.pow(1 - rawT, 3);
+      valueEl.textContent = interpolateCashValue(fromCash, toCash, eased).toLocaleString('vi-VN');
+      if (rawT < 1) {
+        rafId = window.requestAnimationFrame(step);
+        entry.rafId = rafId;
+      } else {
+        guard.finish();
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    entry.rafId = rafId;
+  }
+
   private spawnFloatingCashChanges(state: GameState): void {
     if (!this.floatingLayer) return;
     if (
@@ -1557,40 +1704,82 @@ export class HudOverlay {
       state.turn < this.lastTurnForFloatingCash ||
       this.lastCashByPlayer.length !== state.players.length
     ) {
+      this.clearRollingCashTimers();
       this.lastCashByPlayer = state.players.map((p) => p.cash);
       this.lastTurnForFloatingCash = state.turn;
       return;
     }
 
-    const rootRect = this.root.getBoundingClientRect();
-    const scaleX = rootRect.width > 0 ? this.root.clientWidth / rootRect.width : 1;
-    const scaleY = rootRect.height > 0 ? this.root.clientHeight / rootRect.height : 1;
+    this.clearRollingCashTimers();
+    // Chỉ bỏ qua khi người chơi chủ động bật nút "Bỏ qua" trong game.
+    const shouldSkip = this.lastSkipAnimations;
 
-    state.players.forEach((player, idx) => {
-      const prev = this.lastCashByPlayer![idx];
-      const delta = player.cash - prev;
-      if (delta === 0) return;
+    if (!shouldSkip) {
+      const rootRect = this.root.getBoundingClientRect();
+      const scaleX = rootRect.width > 0 ? this.root.clientWidth / rootRect.width : 1;
+      const scaleY = rootRect.height > 0 ? this.root.clientHeight / rootRect.height : 1;
 
-      const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${player.id}"]`);
-      if (!anchor) return;
-      const aRect = anchor.getBoundingClientRect();
-      const x = (aRect.left + aRect.width / 2 - rootRect.left) * scaleX;
-      const y = (aRect.top - rootRect.top) * scaleY;
+      const getAnchorCenter = (playerId: number): { x: number; y: number } | null => {
+        const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${playerId}"]`);
+        if (!anchor) return null;
+        const aRect = anchor.getBoundingClientRect();
+        return {
+          x: (aRect.left + aRect.width / 2 - rootRect.left) * scaleX,
+          y: (aRect.top + aRect.height / 2 - rootRect.top) * scaleY,
+        };
+      };
 
-      const el = document.createElement('div');
-      el.className = `floating-cash-pop ${delta > 0 ? 'is-income' : 'is-expense'}`;
-      el.style.left = `${x}px`;
-      el.style.top = `${y}px`;
-      const sign = delta > 0 ? '+' : '';
-      el.innerHTML = `${fluentImg('coin', 20)} <span>${sign}${delta.toLocaleString('vi-VN')}</span>`;
-      this.floatingLayer.appendChild(el);
+      const payers: number[] = [];
+      const receivers: number[] = [];
 
-      const duration = this.lastSpeedMultiplier === 4 ? 750 : this.lastSpeedMultiplier === 2 ? 1050 : 1350;
-      el.style.animationDuration = `${duration}ms`;
-      window.setTimeout(() => {
-        el.remove();
-      }, duration + 60);
-    });
+      state.players.forEach((player, idx) => {
+        const prev = this.lastCashByPlayer![idx];
+        const delta = player.cash - prev;
+        if (delta === 0) return;
+        if (delta < 0) payers.push(player.id);
+        if (delta > 0) receivers.push(player.id);
+
+        const anchor = this.root.querySelector<HTMLElement>(`[data-player-cash-anchor="${player.id}"]`);
+        if (!anchor) return;
+        const aRect = anchor.getBoundingClientRect();
+        const x = (aRect.left + aRect.width / 2 - rootRect.left) * scaleX;
+        const y = (aRect.top - rootRect.top) * scaleY;
+
+        const el = document.createElement('div');
+        el.className = `floating-cash-pop ${delta > 0 ? 'is-income' : 'is-expense'}`;
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        const sign = delta > 0 ? '+' : '';
+        el.innerHTML = `${fluentImg('coin', 20)} <span>${sign}${delta.toLocaleString('vi-VN')}</span>`;
+        this.floatingLayer.appendChild(el);
+
+        const duration = scaleAnimationDuration(1100, this.lastSpeedMultiplier, 320);
+        el.style.animationDuration = `${duration}ms`;
+        window.setTimeout(() => {
+          el.remove();
+        }, duration + 80);
+
+        this.animateCashCounter(player.id, prev, player.cash);
+      });
+
+      // Xu vàng bay vòng cung từ người trả sang người nhận (3–6 đồng xu)
+      if (payers.length > 0 && receivers.length > 0) {
+        const maxPairs = Math.min(3, payers.length * receivers.length);
+        let spawned = 0;
+        for (const payerId of payers) {
+          for (const receiverId of receivers) {
+            if (spawned >= maxPairs) break;
+            const fromPos = getAnchorCenter(payerId);
+            const toPos = getAnchorCenter(receiverId);
+            if (!fromPos || !toPos) continue;
+            const delta = Math.abs(state.players[receiverId].cash - this.lastCashByPlayer[receiverId]);
+            const coinCount = delta >= 400 ? 6 : delta >= 150 ? 5 : 4;
+            this.spawnFlyingCoins(fromPos.x, fromPos.y, toPos.x, toPos.y, coinCount);
+            spawned += 1;
+          }
+        }
+      }
+    }
 
     this.lastCashByPlayer = state.players.map((p) => p.cash);
     this.lastTurnForFloatingCash = state.turn;

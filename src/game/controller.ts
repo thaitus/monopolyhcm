@@ -825,6 +825,9 @@ export class GameController {
     }
 
     this.scene.syncStateImmediate(this.state);
+    if (action.type === 'build_house') {
+      this.scene.playBuildAnimation(prevState, this.state, action.tileIndex);
+    }
     this.renderHud();
     this.scheduleAiTurnIfNeeded();
   }

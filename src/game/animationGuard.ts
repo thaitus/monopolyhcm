@@ -1,3 +1,35 @@
+export type AnimationSpeed = 1 | 2 | 4;
+
+/** Hệ số chia thời lượng hoạt ảnh theo docs/REDESIGN.md (1× = 1, 2× = 1.6, 4× = 2.5). */
+export function getSpeedDivisor(speed: AnimationSpeed): number {
+  if (speed === 2) return 1.6;
+  if (speed === 4) return 2.5;
+  return 1;
+}
+
+/** Tính thời lượng đã co dãn theo tốc độ 1×/2×/4×. */
+export function scaleAnimationDuration(
+  baseMs: number,
+  speed: AnimationSpeed,
+  minMs = 16,
+): number {
+  return Math.max(minMs, Math.round(baseMs / getSpeedDivisor(speed)));
+}
+
+/** Kiểm tra người dùng có bật giảm chuyển động trong hệ điều hành/trình duyệt không. */
+export function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Nội suy số tiền chạy dần theo tiến độ t ∈ [0, 1]. */
+export function interpolateCashValue(from: number, to: number, t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return Math.round(from + (to - from) * clamped);
+}
+
 export interface AnimationGuard {
   /** Trả về true nếu hiệu ứng đã kết thúc (do hoàn tất bình thường hoặc do timeout). */
   isFinished: () => boolean;

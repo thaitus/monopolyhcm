@@ -245,3 +245,19 @@
   - **2. Ô đất gom theo nhóm màu:** tận dụng `getOwnedGroupSummaries` / `getUiPropertyGroupKey` (`src/ui/layoutModels.ts`) đã đấu trong `src/ui/hud.ts`, làm nổi bật badge số lượng (`prop-group-count`, góc trên phải) và số nhà/cao ốc (`prop-group-buildings`, góc dưới trái).
   - **3. Banner sự kiện & khung xúc xắc không che Chợ Bến Thành:** hạ `DICE_TRAY_RECT` xuống `y = BOARD_INNER_RECT.y + 374, h = 148` (`src/game/layout.ts`), đặt banner sự kiện ở `top: 262px; height: 50px` (`src/ui/styles.css`), căn giữa `n7-center.webp` (`202×202` tại `y = BOARD_INNER_RECT.y + 266`, `src/game/BoardScene.ts`).
   - **Kiểm tra:** `npm run test:run` đạt **`22/22` file (`130/130` test)** (gồm `tests/mainScreenLayout.test.ts`); `npm run build` đạt (`0` lỗi); chụp 1 ảnh giữa ván `1920×1080` (`Vòng 9`, `0` lỗi console, `0` ảnh lỗi) tại `docs/shots/main-v3-mid.png`. Chờ duyệt, chưa commit.
+- **Hoàn tất Đợt hoạt ảnh 1 (4 hiệu ứng theo `docs/REDESIGN.md` mục 4 — chờ duyệt, chưa commit):**
+  - Không sửa `src/core/` và `src/ai/`.
+  - Dùng chung hệ số tốc độ (`1× = 1`, `2× = 1.6`, `4× = 2.5`), kiểm tra `prefers-reduced-motion`, nội suy số tiền (`getSpeedDivisor`, `scaleAnimationDuration`, `prefersReducedMotion`, `interpolateCashValue`) trong `src/game/animationGuard.ts`.
+  - **1. Xúc xắc (`src/game/BoardScene.ts`):** nảy lên, xoay lắc `±18°`, đổi mặt mỗi `60 ms`, khóa về kết quả thật, nén-giãn (`squash & stretch`) khi chạm khay, lóe viền vàng khi đổ đôi, có `createAnimationGuard`.
+  - **2. Quân cờ (`src/game/BoardScene.ts`):** nhảy từng ô theo vòng cung (`165 ms` + nghỉ `35 ms`, tăng tốc khi nhảy xa), nén nhẹ lúc đáp (`scaleX: 1.15, scaleY: 0.85`) kèm bụi trắng nhỏ, lóe sáng xanh khi qua ô Xuất phát, có `createAnimationGuard`.
+  - **3. Đồng xu bay & số tiền chạy dần (`src/ui/hud.ts`, `src/ui/styles.css`):** 4–6 xu vàng bay vòng cung Bezier từ thẻ người trả sang thẻ người nhận (`750 ms` ở `1×`), số dư `.stat-value.cash` chạy dần ease-out cubic (`650 ms` ở `1×`), giữ số nổi `+`/`-` co dãn theo tốc độ và tự dọn timer/DOM khi hoàn tất hoặc timeout.
+  - **4. Nhà / Cao ốc rơi xuống ô kèm khói (`src/game/BoardScene.ts`, `src/game/controller.ts`):** khi xây nhà/cao ốc, rơi từ `y - 26px → y` (`Bounce.Out`, `350 ms` / `500 ms` ở `1×`), kèm vòng khói trắng và rung nhẹ màn hình khi nâng cao ốc (`120 ms, 0.002`), ẩn tạm icon tĩnh phía dưới trong lúc rơi và có `createAnimationGuard`.
+  - **Kiểm tra:** `npm run test:run` đạt **`22/22` file (`131/131` test)** (thêm test hệ số tốc độ & nội suy số tiền trong `tests/animationGuard.test.ts`); `npm run build` đạt (`0` lỗi). Không quay chụp, chờ người dùng tự xem và duyệt.
+- **Kiểm thử độc lập bằng 3 agent trình duyệt phụ (`1920×1080`, `1×` & `4×`) + 1 vòng sửa (chờ duyệt, chưa commit):**
+  - **Phát hiện gốc (Vòng 1):** cả 3 agent đều không bắt được khung giữa hoạt ảnh ở `1×` dù đã tắt `Bỏ qua`. Kiểm tra Win32 API xác nhận `SPI_GETCLIENTAREAANIMATION = False` trên máy Windows này khiến Chrome luôn báo `prefers-reduced-motion: reduce`, làm game tự bỏ qua cả 4 hoạt ảnh.
+  - **4 mục đã sửa (chỉ 1 vòng, không sửa `src/core/` và `src/ai/`):**
+    1. Chỉ bỏ qua hoạt ảnh theo nút **`Bỏ qua`** trong game (bỏ tự chặn theo `prefers-reduced-motion` ở `BoardScene.ts`, `hud.ts`, `styles.css`).
+    2. Chỉnh `.player-card-visual` lên `314px` & `.prop-swatch-visual` về `46px` (`styles.css`) để hết tràn chip nhóm khi có `≥ 6` nhóm đất (đo lại: `overflowPx = -13.33px`).
+    3. Reset `logUnreadCount = 0` & `logPopoverOpen = false` khi bắt đầu ván mới ở cả Chơi tự do và Chiến dịch (`hud.ts`).
+    4. Thêm chữ nổi **`+200`** ở ô Xuất phát, viền sáng quanh ô vừa xây nhà/cao ốc và kéo nhẹ thời gian lóe viền vàng khi đổ đôi (`BoardScene.ts`).
+  - **Kiểm tra:** `npm run test:run` đạt **`22/22` file (`131/131` test)**; `npm run build` đạt (`0` lỗi); 3 agent chấm lại độc lập (không lỗi console/runtime). Chờ duyệt, chưa commit.

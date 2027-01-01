@@ -18,7 +18,10 @@ import {
 } from '../assets/gameIcons';
 import { getCharacterTokenSrc } from '../assets/portraits';
 import { cssHexToNumber, readThemeTokens, type ThemeTokens } from '../ui/theme';
-import { createAnimationGuard } from './animationGuard';
+import {
+  createAnimationGuard,
+  scaleAnimationDuration,
+} from './animationGuard';
 import {
   BASE_TOKEN_DIAMETER,
   BOARD_FRAME_THICKNESS,
@@ -377,6 +380,252 @@ export class BoardScene extends Phaser.Scene {
     }
   }
 
+  private shouldSkipAnimations(): boolean {
+    // Chỉ bỏ qua khi người chơi chủ động bật nút "Bỏ qua" trong game.
+    // Không tự động tắt theo cờ OS (SPI_GETCLIENTAREAANIMATION=False khiến Chrome luôn báo reduced-motion).
+    return this.skipAnimations;
+  }
+
+  private getHouseSlotPosition(
+    rect: TileRect,
+    houseCount: number,
+    slotIndex: number,
+  ): { x: number; y: number } | null {
+    if (!rect.bandRect) return null;
+    const br = rect.bandRect;
+    const isHorizontal = rect.side === 'top' || rect.side === 'bottom';
+    const step = houseCount >= 4 ? 13 : 15;
+    const start = -((houseCount - 1) * step) / 2;
+    return {
+      x: br.x + br.w / 2 + (isHorizontal ? start + slotIndex * step : 0),
+      y: br.y + br.h / 2 + (isHorizontal ? 0 : start + slotIndex * step),
+    };
+  }
+
+  private spawnSmokePuff(x: number, y: number, count: number, radiusMax: number): void {
+    if (this.shouldSkipAnimations()) return;
+    const speed = this.speedMultiplier;
+    const dur = scaleAnimationDuration(380, speed, 80);
+    const puffs: Phaser.GameObjects.Arc[] = [];
+    const tweens: Phaser.Tweens.Tween[] = [];
+
+    for (let i = 0; i < count; i += 1) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const dist = radiusMax * (0.6 + Math.random() * 0.55);
+      const startR = 3.2 + Math.random() * 2.2;
+      const circle = this.add.circle(x, y, startR, 0xffffff, 0.85);
+      circle.setStrokeStyle(1, 0xd6d3d1, 0.65);
+      circle.setDepth(26);
+      puffs.push(circle);
+
+      const tw = this.tweens.add({
+        targets: circle,
+        x: x + Math.cos(angle) * dist,
+        y: y + Math.sin(angle) * dist - 5,
+        scale: { from: 0.7, to: 1.55 },
+        alpha: { from: 0.85, to: 0 },
+        duration: dur,
+        ease: 'Cubic.Out',
+      });
+      tweens.push(tw);
+    }
+
+    createAnimationGuard(
+      () => undefined,
+      dur + 180,
+      () => {
+        for (const tw of tweens) tw.stop();
+        for (const c of puffs) c.destroy();
+      },
+      (cb, ms) => window.setTimeout(cb, ms),
+      (id) => window.clearTimeout(id),
+    );
+  }
+
+  private spawnGoFlash(): void {
+    if (this.shouldSkipAnimations()) return;
+    const goRect = TILE_RECTS[0];
+    const dur = scaleAnimationDuration(650, this.speedMultiplier, 140);
+    const ring = this.add.graphics();
+    ring.setDepth(18);
+    ring.lineStyle(4, 0x16a34a, 0.95);
+    ring.strokeRoundedRect(goRect.x + 2, goRect.y + 2, goRect.w - 4, goRect.h - 4, 8);
+    ring.fillStyle(0x22c55e, 0.28);
+    ring.fillRoundedRect(goRect.x + 2, goRect.y + 2, goRect.w - 4, goRect.h - 4, 8);
+
+    const plusText = this.add
+      .text(goRect.centerX, goRect.y - 6, '+200', {
+        fontFamily: this.theme.fontTitle,
+        fontSize: '20px',
+        fontStyle: 'bold',
+        color: '#15803d',
+        backgroundColor: '#dcfce7',
+        padding: { left: 7, right: 7, top: 3, bottom: 2 },
+      })
+      .setOrigin(0.5)
+      .setResolution(TEXT_RESOLUTION)
+      .setDepth(28);
+
+    const tw = this.tweens.add({
+      targets: ring,
+      alpha: { from: 1, to: 0 },
+      duration: dur,
+      ease: 'Cubic.Out',
+      onComplete: () => guard.finish(),
+    });
+
+    const textTw = this.tweens.add({
+      targets: plusText,
+      y: goRect.y - 42,
+      alpha: { from: 1, to: 0 },
+      duration: scaleAnimationDuration(850, this.speedMultiplier, 180),
+      ease: 'Cubic.Out',
+    });
+
+    const guard = createAnimationGuard(
+      () => undefined,
+      Math.max(dur, scaleAnimationDuration(850, this.speedMultiplier, 180)) + 200,
+      () => {
+        tw.stop();
+        textTw.stop();
+        ring.destroy();
+        plusText.destroy();
+      },
+      (cb, ms) => window.setTimeout(cb, ms),
+      (id) => window.clearTimeout(id),
+    );
+  }
+
+  private spawnDoubleGoldFlash(): void {
+    if (this.shouldSkipAnimations()) return;
+    const { x, y, w, h } = DICE_TRAY_RECT;
+    const dur = scaleAnimationDuration(650, this.speedMultiplier, 140);
+    const glow = this.add.graphics();
+    glow.setDepth(7);
+    glow.lineStyle(6, 0xf2a900, 1);
+    glow.strokeRoundedRect(x - 2, y - 2, w + 4, h + 4, 24);
+    glow.lineStyle(2.5, 0xfef08a, 0.95);
+    glow.strokeRoundedRect(x + 2, y + 2, w - 4, h - 4, 20);
+
+    const tw = this.tweens.add({
+      targets: glow,
+      alpha: { from: 1, to: 0 },
+      duration: dur,
+      ease: 'Cubic.Out',
+      onComplete: () => guard.finish(),
+    });
+
+    const guard = createAnimationGuard(
+      () => undefined,
+      dur + 200,
+      () => {
+        tw.stop();
+        glow.destroy();
+      },
+      (cb, ms) => window.setTimeout(cb, ms),
+      (id) => window.clearTimeout(id),
+    );
+  }
+
+  playBuildAnimation(prevState: GameState, nextState: GameState, tileIndex: number): void {
+    if (this.shouldSkipAnimations()) return;
+    const tile = BOARD_TILES[tileIndex];
+    const rect = TILE_RECTS[tileIndex];
+    if (!tile || tile.kind !== 'property' || !rect || !rect.bandRect) return;
+
+    const prevProp = prevState.properties[tileIndex];
+    const nextProp = nextState.properties[tileIndex];
+    if (!prevProp || !nextProp) return;
+
+    const builtHotel = !prevProp.hasHotel && nextProp.hasHotel;
+    const builtHouse = !builtHotel && nextProp.houses > prevProp.houses;
+    if (!builtHotel && !builtHouse) return;
+
+    const br = rect.bandRect;
+    const speed = this.speedMultiplier;
+    const dropDur = scaleAnimationDuration(builtHotel ? 500 : 350, speed, 80);
+
+    let targetX = br.x + br.w / 2;
+    let targetY = br.y + br.h / 2 - 2;
+    let slotTag = 'hotel';
+
+    if (builtHouse) {
+      const slotIdx = nextProp.houses - 1;
+      const pos = this.getHouseSlotPosition(rect, nextProp.houses, slotIdx);
+      if (!pos) return;
+      targetX = pos.x;
+      targetY = pos.y - 1;
+      slotTag = `house_${slotIdx}`;
+    }
+
+    // Ẩn tạm icon tĩnh cùng vị trí để không thấy bóng đôi phía dưới khi đang rơi
+    const hiddenObj = this.children.getAll().find(
+      (obj) =>
+        obj.getData('dynamicOverlay') === true &&
+        obj.getData('buildTileIndex') === tileIndex &&
+        obj.getData('buildSlot') === slotTag,
+    ) as Phaser.GameObjects.GameObject & { setVisible?: (v: boolean) => void } | undefined;
+    hiddenObj?.setVisible?.(false);
+
+    const dropObj: Phaser.GameObjects.GameObject & { y: number; destroy: () => void } = builtHotel
+      ? this.textures.exists(HOTEL_TEXTURE_KEY)
+        ? this.add.image(targetX, targetY - 26, HOTEL_TEXTURE_KEY).setDisplaySize(28, 28)
+        : this.add.rectangle(targetX, targetY - 26, 22, 14, 0xdc2626).setStrokeStyle(1.5, 0xffffff, 1)
+      : this.textures.exists(HOUSE_TEXTURE_KEY)
+        ? this.add.image(targetX, targetY - 26, HOUSE_TEXTURE_KEY).setDisplaySize(17, 17)
+        : this.add.rectangle(targetX, targetY - 26, 10, 10, 0x16a34a).setStrokeStyle(1.4, 0xffffff, 1);
+
+    (dropObj as Phaser.GameObjects.Image).setDepth(25);
+    this.spawnSmokePuff(targetX, targetY + 4, builtHotel ? 8 : 6, builtHotel ? 18 : 13);
+
+    // Tô sáng viền ô vừa xây để người chơi nhận ra ngay
+    const highlightColor = builtHotel ? 0xdc2626 : 0x16a34a;
+    const highlightDur = scaleAnimationDuration(950, speed, 200);
+    const tileGlow = this.add.graphics();
+    tileGlow.setDepth(18);
+    tileGlow.lineStyle(5, highlightColor, 0.95);
+    tileGlow.strokeRoundedRect(rect.x + 2, rect.y + 2, rect.w - 4, rect.h - 4, 4);
+    const glowTw = this.tweens.add({
+      targets: tileGlow,
+      alpha: { from: 1, to: 0 },
+      duration: highlightDur,
+      ease: 'Cubic.Out',
+    });
+
+    if (builtHotel) {
+      this.cameras.main.shake(scaleAnimationDuration(120, speed, 40), 0.002);
+    }
+
+    const tw = this.tweens.add({
+      targets: dropObj,
+      y: targetY,
+      duration: dropDur,
+      ease: 'Bounce.Out',
+      onComplete: () => {
+        if (hiddenObj && hiddenObj.active) {
+          hiddenObj.setVisible?.(true);
+        }
+        dropObj.destroy();
+      },
+    });
+
+    createAnimationGuard(
+      () => undefined,
+      Math.max(dropDur, highlightDur) + 260,
+      () => {
+        tw.stop();
+        glowTw.stop();
+        dropObj.destroy();
+        tileGlow.destroy();
+        if (hiddenObj && hiddenObj.active) {
+          hiddenObj.setVisible?.(true);
+        }
+      },
+      (cb, ms) => window.setTimeout(cb, ms),
+      (id) => window.clearTimeout(id),
+    );
+  }
+
   async animateDiceAndMove(
     prevState: GameState,
     nextState: GameState,
@@ -386,7 +635,7 @@ export class BoardScene extends Phaser.Scene {
 
     if (nextState.lastDice) {
       this.lastDiceIdle = false;
-      if (this.skipAnimations) {
+      if (this.shouldSkipAnimations()) {
         this.renderDiceValues(nextState.lastDice[0], nextState.lastDice[1], nextState.lastDice[0] === nextState.lastDice[1]);
       } else {
         await this.playDiceRollAnimation(nextState.lastDice);
@@ -398,7 +647,7 @@ export class BoardScene extends Phaser.Scene {
     const sentToJail =
       !prevState.players[movedPlayerId]?.inJail && nextState.players[movedPlayerId]?.inJail;
 
-    if (fromPos !== toPos && this.texturesReady && !this.skipAnimations) {
+    if (fromPos !== toPos && this.texturesReady && !this.shouldSkipAnimations()) {
       await this.animatePlayerMove(movedPlayerId, fromPos, toPos, sentToJail);
     }
 
@@ -420,7 +669,7 @@ export class BoardScene extends Phaser.Scene {
     const sentToJail =
       !prevState.players[movedPlayerId]?.inJail && nextState.players[movedPlayerId]?.inJail;
 
-    if (fromPos !== toPos && this.texturesReady && !this.skipAnimations) {
+    if (fromPos !== toPos && this.texturesReady && !this.shouldSkipAnimations()) {
       await this.animatePlayerMove(movedPlayerId, fromPos, toPos, sentToJail);
     }
 
@@ -1096,6 +1345,7 @@ export class BoardScene extends Phaser.Scene {
     if (!this.diceViews) return Promise.resolve();
     const [d1View, d2View] = this.diceViews;
     const baseY = this.diceCenterY - 14;
+    const isDouble = finalDice[0] === finalDice[1];
     this.diceBadgeText.setText('Đang đổ...');
     this.diceBadgeText.setColor('#F59E0B');
 
@@ -1103,26 +1353,28 @@ export class BoardScene extends Phaser.Scene {
       let tick = 0;
       const maxTicks = 8;
       let timer: Phaser.Time.TimerEvent | null = null;
-      let popTween: Phaser.Tweens.Tween | null = null;
+      let squashTween: Phaser.Tweens.Tween | null = null;
+      let settleTween: Phaser.Tweens.Tween | null = null;
 
       const speed = this.speedMultiplier;
-      const tickDelay = Math.max(12, Math.round(48 / speed));
-      const popDuration = Math.max(45, Math.round(180 / speed));
-      const fallbackMs = Math.max(250, Math.round(900 / speed));
+      const tickDelay = scaleAnimationDuration(60, speed, 16);
+      const squashDuration = scaleAnimationDuration(140, speed, 36);
+      const fallbackMs = Math.max(280, tickDelay * (maxTicks + 1) + squashDuration + 420);
 
       const guard = createAnimationGuard(
         () => resolve(),
         fallbackMs,
         () => {
           timer?.remove();
-          popTween?.stop();
+          squashTween?.stop();
+          settleTween?.stop();
           d1View.container.setAngle(0);
           d2View.container.setAngle(0);
           d1View.container.y = baseY;
           d2View.container.y = baseY;
-          d1View.container.setScale(1);
-          d2View.container.setScale(1);
-          this.renderDiceValues(finalDice[0], finalDice[1], finalDice[0] === finalDice[1]);
+          d1View.container.setScale(1, 1);
+          d2View.container.setScale(1, 1);
+          this.renderDiceValues(finalDice[0], finalDice[1], isDouble);
         },
         (cb, ms) => window.setTimeout(cb, ms),
         (id) => window.clearTimeout(id),
@@ -1135,27 +1387,51 @@ export class BoardScene extends Phaser.Scene {
           if (guard.isFinished()) return;
           tick += 1;
           if (tick <= maxTicks) {
+            const progress = tick / maxTicks;
+            const bounce = Math.sin(progress * Math.PI);
             const fake1 = 1 + Math.floor(Math.random() * 6);
             const fake2 = 1 + Math.floor(Math.random() * 6);
             this.drawDiePips(d1View, fake1);
             this.drawDiePips(d2View, fake2);
-            d1View.container.setAngle((Math.random() - 0.5) * 44);
-            d2View.container.setAngle((Math.random() - 0.5) * 44);
-            d1View.container.y = baseY - Math.sin((tick / maxTicks) * Math.PI) * 26;
-            d2View.container.y = baseY - Math.sin((tick / maxTicks) * Math.PI) * 22;
+            // Xoay lắc ±18° theo docs/REDESIGN.md
+            const angle1 = (tick % 2 === 0 ? 1 : -1) * (18 * (1 - progress * 0.35));
+            const angle2 = (tick % 2 === 0 ? -1 : 1) * (18 * (1 - progress * 0.35));
+            d1View.container.setAngle(angle1);
+            d2View.container.setAngle(angle2);
+            d1View.container.y = baseY - bounce * 28;
+            d2View.container.y = baseY - bounce * 24;
+            d1View.container.setScale(0.96 + bounce * 0.04, 1.04 + bounce * 0.04);
+            d2View.container.setScale(0.96 + bounce * 0.04, 1.04 + bounce * 0.04);
           } else {
             timer?.remove();
             d1View.container.setAngle(0);
             d2View.container.setAngle(0);
             d1View.container.y = baseY;
             d2View.container.y = baseY;
-            this.renderDiceValues(finalDice[0], finalDice[1], finalDice[0] === finalDice[1]);
-            popTween = this.tweens.add({
+            this.renderDiceValues(finalDice[0], finalDice[1], isDouble);
+            if (isDouble) {
+              this.spawnDoubleGoldFlash();
+            }
+            // Rơi xuống chạm khay có nén-giãn (squash & stretch) rồi trở về 1×1
+            d1View.container.setScale(1.18, 0.84);
+            d2View.container.setScale(1.18, 0.84);
+            squashTween = this.tweens.add({
               targets: [d1View.container, d2View.container],
-              scale: { from: 1.2, to: 1 },
-              duration: popDuration,
-              ease: 'Back.Out',
-              onComplete: () => guard.finish(),
+              scaleX: 0.96,
+              scaleY: 1.05,
+              duration: Math.round(squashDuration * 0.45),
+              ease: 'Cubic.Out',
+              onComplete: () => {
+                if (guard.isFinished()) return;
+                settleTween = this.tweens.add({
+                  targets: [d1View.container, d2View.container],
+                  scaleX: 1,
+                  scaleY: 1,
+                  duration: Math.round(squashDuration * 0.55),
+                  ease: 'Back.Out',
+                  onComplete: () => guard.finish(),
+                });
+              },
             });
           }
         },
@@ -1263,6 +1539,8 @@ export class BoardScene extends Phaser.Scene {
             img.setDisplaySize(28, 28);
             img.setDepth(7);
             img.setData('dynamicOverlay', true);
+            img.setData('buildTileIndex', tile.index);
+            img.setData('buildSlot', 'hotel');
           } else {
             this.tileOverlayGraphics.fillStyle(0xdc2626, 1);
             this.tileOverlayGraphics.fillRoundedRect(br.x + br.w / 2 - 11, br.y + br.h / 2 - 7, 22, 14, 3);
@@ -1270,24 +1548,23 @@ export class BoardScene extends Phaser.Scene {
             this.tileOverlayGraphics.strokeRoundedRect(br.x + br.w / 2 - 11, br.y + br.h / 2 - 7, 22, 14, 3);
           }
         } else {
-          const isHorizontal = rect.side === 'top' || rect.side === 'bottom';
           const count = prop.houses;
-          const step = count >= 4 ? 13 : 15;
-          const start = -((count - 1) * step) / 2;
           const hasWebp = this.textures.exists(HOUSE_TEXTURE_KEY);
           for (let h = 0; h < count; h += 1) {
-            const hx = br.x + br.w / 2 + (isHorizontal ? start + h * step : 0);
-            const hy = br.y + br.h / 2 + (isHorizontal ? 0 : start + h * step);
+            const pos = this.getHouseSlotPosition(rect, count, h);
+            if (!pos) continue;
             if (hasWebp) {
-              const img = this.add.image(hx, hy - 1, HOUSE_TEXTURE_KEY);
+              const img = this.add.image(pos.x, pos.y - 1, HOUSE_TEXTURE_KEY);
               img.setDisplaySize(17, 17);
               img.setDepth(7);
               img.setData('dynamicOverlay', true);
+              img.setData('buildTileIndex', tile.index);
+              img.setData('buildSlot', `house_${h}`);
             } else {
               this.tileOverlayGraphics.fillStyle(0x16a34a, 1);
-              this.tileOverlayGraphics.fillRoundedRect(hx - 5, hy - 5, 10, 10, 2);
+              this.tileOverlayGraphics.fillRoundedRect(pos.x - 5, pos.y - 5, 10, 10, 2);
               this.tileOverlayGraphics.lineStyle(1.4, 0xffffff, 1);
-              this.tileOverlayGraphics.strokeRoundedRect(hx - 5, hy - 5, 10, 10, 2);
+              this.tileOverlayGraphics.strokeRoundedRect(pos.x - 5, pos.y - 5, 10, 10, 2);
             }
           }
         }
@@ -1562,8 +1839,9 @@ export class BoardScene extends Phaser.Scene {
     const container = this.tokenContainers.get(playerId);
     if (!container) return Promise.resolve();
 
+    const baseScale = 0.92;
     this.animatingTokens = true;
-    container.setScale(0.92);
+    container.setScale(baseScale, baseScale);
     container.setDepth(25);
 
     if (sentToJail) {
@@ -1571,17 +1849,21 @@ export class BoardScene extends Phaser.Scene {
       const startY = container.y;
       const dest = getJailTokenPlacement(0, 1, true);
       const speed = this.speedMultiplier;
-      const jailDur = Math.max(80, Math.round(420 / speed));
-      const jailFallback = Math.max(250, Math.round(900 / speed));
+      const jailDur = scaleAnimationDuration(420, speed, 80);
+      const bounceDur = scaleAnimationDuration(110, speed, 24);
+      const jailFallback = Math.max(300, jailDur + bounceDur + 400);
       return new Promise((resolve) => {
         let activeTween: Phaser.Tweens.Tween | null = null;
+        let bounceTween: Phaser.Tweens.Tween | null = null;
         const guard = createAnimationGuard(
           () => resolve(),
           jailFallback,
           () => {
             activeTween?.stop();
+            bounceTween?.stop();
             container.x = dest.x;
             container.y = dest.y;
+            container.setScale(baseScale, baseScale);
             container.setDepth(10 + playerId);
             this.animatingTokens = false;
           },
@@ -1600,8 +1882,21 @@ export class BoardScene extends Phaser.Scene {
             const arc = Math.sin(t * Math.PI) * 65;
             container.x = startX + (dest.x - startX) * t;
             container.y = startY + (dest.y - startY) * t - arc;
+            container.setScale(baseScale * 0.94, baseScale * 1.08);
           },
-          onComplete: () => guard.finish(),
+          onComplete: () => {
+            if (guard.isFinished()) return;
+            this.spawnSmokePuff(dest.x, dest.y + 8, 5, 14);
+            container.setScale(baseScale * 1.15, baseScale * 0.85);
+            bounceTween = this.tweens.add({
+              targets: container,
+              scaleX: baseScale,
+              scaleY: baseScale,
+              duration: bounceDur,
+              ease: 'Back.Out',
+              onComplete: () => guard.finish(),
+            });
+          },
         });
       });
     }
@@ -1612,20 +1907,30 @@ export class BoardScene extends Phaser.Scene {
       return Promise.resolve();
     }
 
-    const baseStepMs = path.length > 12 ? 75 : 125;
-    const stepMs = Math.max(18, Math.round(baseStepMs / this.speedMultiplier));
-    const maxDurationMs = Math.max(300, Math.min(3500, path.length * stepMs + Math.round(600 / this.speedMultiplier)));
+    const speed = this.speedMultiplier;
+    const isLongJump = path.length > 12;
+    const stepMs = scaleAnimationDuration(isLongJump ? 95 : 165, speed, 22);
+    const pauseMs = scaleAnimationDuration(isLongJump ? 18 : 35, speed, 10);
+    const maxDurationMs = Math.max(
+      400,
+      Math.min(4800, path.length * (stepMs + pauseMs) + Math.round(700 / (speed === 4 ? 2.5 : speed === 2 ? 1.6 : 1))),
+    );
 
     return new Promise((resolve) => {
       const finalDest = getTokenPlacement(path[path.length - 1], 0, 1, false);
       let activeTween: Phaser.Tweens.Tween | null = null;
+      let squashTween: Phaser.Tweens.Tween | null = null;
+      let pauseTimer: Phaser.Time.TimerEvent | null = null;
       const guard = createAnimationGuard(
         () => resolve(),
         maxDurationMs,
         () => {
           activeTween?.stop();
+          squashTween?.stop();
+          pauseTimer?.remove();
           container.x = finalDest.x;
           container.y = finalDest.y;
+          container.setScale(baseScale, baseScale);
           container.setDepth(10 + playerId);
           this.animatingTokens = false;
         },
@@ -1639,24 +1944,53 @@ export class BoardScene extends Phaser.Scene {
           guard.finish();
           return;
         }
-        const dest = getTokenPlacement(path[idx], 0, 1, false);
+        const tileIdx = path[idx];
+        const dest = getTokenPlacement(tileIdx, 0, 1, false);
         const startX = container.x;
         const startY = container.y;
+        const isLastStep = idx === path.length - 1;
 
         activeTween = this.tweens.addCounter({
           from: 0,
           to: 1,
           duration: stepMs,
-          ease: 'Quad.InOut',
+          ease: 'Quad.Out',
           onUpdate: (tween) => {
             if (guard.isFinished()) return;
             const t = tween.getValue() ?? 0;
-            const hop = Math.sin(t * Math.PI) * 18;
+            const arc = Math.sin(t * Math.PI);
+            const hop = arc * (isLongJump ? 20 : 26);
             container.x = startX + (dest.x - startX) * t;
             container.y = startY + (dest.y - startY) * t - hop;
+            container.setScale(baseScale * (1 - arc * 0.06), baseScale * (1 + arc * 0.09));
           },
           onComplete: () => {
-            runStep(idx + 1);
+            if (guard.isFinished()) return;
+            if (tileIdx === 0) {
+              this.spawnGoFlash();
+            }
+            // Đáp xuống nén nhẹ (scaleX: 1.15, scaleY: 0.85) kèm bụi trắng nhỏ
+            container.setScale(baseScale * 1.15, baseScale * 0.85);
+            this.spawnSmokePuff(dest.x, dest.y + 8, isLastStep ? 5 : 3, isLastStep ? 13 : 9);
+
+            const settleDur = isLastStep ? Math.max(pauseMs * 2, 55) : pauseMs;
+            squashTween = this.tweens.add({
+              targets: container,
+              scaleX: baseScale,
+              scaleY: baseScale,
+              duration: settleDur,
+              ease: 'Quad.Out',
+              onComplete: () => {
+                if (guard.isFinished()) return;
+                if (isLastStep) {
+                  guard.finish();
+                } else {
+                  pauseTimer = this.time.delayedCall(Math.max(8, Math.round(pauseMs * 0.35)), () => {
+                    runStep(idx + 1);
+                  });
+                }
+              },
+            });
           },
         });
       };

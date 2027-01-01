@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAnimationGuard } from '../src/game/animationGuard';
+import {
+  createAnimationGuard,
+  getSpeedDivisor,
+  interpolateCashValue,
+  scaleAnimationDuration,
+} from '../src/game/animationGuard';
 import { getMovePath, getTokenPlacement } from '../src/game/layout';
 
 describe('Bảo vệ timeout hoạt ảnh BoardScene (tránh treo khi rAF ngừng)', () => {
@@ -75,5 +80,22 @@ describe('Bảo vệ timeout hoạt ảnh BoardScene (tránh treo khi rAF ngừn
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('tính hệ số tốc độ 1×/2×/4× đúng REDESIGN (1 / 1.6 / 2.5) và nội suy số tiền chạy dần', () => {
+    expect(getSpeedDivisor(1)).toBe(1);
+    expect(getSpeedDivisor(2)).toBe(1.6);
+    expect(getSpeedDivisor(4)).toBe(2.5);
+
+    expect(scaleAnimationDuration(750, 1)).toBe(750);
+    expect(scaleAnimationDuration(750, 2)).toBe(Math.round(750 / 1.6));
+    expect(scaleAnimationDuration(750, 4)).toBe(Math.round(750 / 2.5));
+    expect(scaleAnimationDuration(10, 4, 20)).toBe(20);
+
+    expect(interpolateCashValue(1500, 1200, 0)).toBe(1500);
+    expect(interpolateCashValue(1500, 1200, 0.5)).toBe(1350);
+    expect(interpolateCashValue(1500, 1200, 1)).toBe(1200);
+    expect(interpolateCashValue(1500, 1200, 1.5)).toBe(1200);
+    expect(interpolateCashValue(1500, 1200, -0.2)).toBe(1500);
   });
 });
