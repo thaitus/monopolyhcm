@@ -51,7 +51,7 @@
   - **Quân cờ mở khóa (`6C`):** vẫn phải thấy rõ **mặt nhân vật** (xe máy, ca nô, tháp vàng làm đế hoặc huy hiệu) để nhìn trên bàn cờ luôn nhận ra ai.
 
 ## Lỗi còn mở
-(chưa có)
+- 2 Khó vs 2 Thường: `54,65% < 55%` (`tests/fullBalanceSimulation.test.ts`, `seed 9100001`; không hạ ngưỡng).
 
 ## Lỗi đã sửa (ngày - lỗi - nguyên nhân - test)
 - 2026-12-30 - Popup chi tiết ô đất không tự đóng khi vào hội thoại Chiến dịch / Setup / Thành tích - `renderTileDrawer` thiếu kiểm tra `setupOpen`/`pendingIntroChapterId`/`achievementsModalOpen` và các hàm mở modal không xóa `this.drawerHost.innerHTML` - thêm `shouldHideTileDrawer` (`src/ui/dialogModels.ts`, `src/ui/hud.ts`) + test hồi quy trong `tests/dialogModels.test.ts`.
