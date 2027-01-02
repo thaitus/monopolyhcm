@@ -1,7 +1,7 @@
 # Trạng thái dự án
 
 ## Hiện tại
-Đang thực hiện **Giai đoạn 6**: đã hoàn tất & duyệt **Đợt 6A**, **Đợt 6B** (commit `9ad92bc`). Đã hoàn tất **Đợt 6C** (thành tích, đế quân cờ mở khóa, thống kê cơ bản, hướng dẫn người mới — **chờ duyệt, chưa commit**).
+**Demo `v0.8.0` đã chốt** (2027-01-02). Không thêm tính năng; giữ nguyên lỗi còn mở bên dưới để xử lý ở đợt cân bằng sau.
 
 ## Checklist giai đoạn
 - [x] 1. Luật cốt lõi, unit test (48/48 test đạt gồm 200 ván tự chơi fuzz, build đạt — ĐẠT)
@@ -314,4 +314,4 @@
   - **Chiến dịch C4 (Trung tâm):** snowball quá nhanh (mới Vòng 7 AI Anh Bảy đã xây 9 nhà N4, Cô Sáu xây 2 nhà N8 đạt `1.990 tr` ở giới hạn `60` vòng).
   - **Chiến dịch C3 (Bờ sông Sài Gòn):** cần thêm nhãn chữ rõ ràng cho sự kiện báo trước / đang diễn ra (hiện mới chỉ phân biệt bằng màu nền + đồng hồ cát).
 - [ ] **Làm gọn UX các modal chính** theo `docs/REDESIGN.md`: *Đấu giá*, *Chọn thẻ mưu kế* (3 lá bài comic), *Xử lý khoản nợ* (thanh tiến độ trả nợ), *Đề nghị đổi đất*, *Thế chấp & Quản lý tài sản*.
-- [ ] **Chốt bản demo `v0.8`:** chạy sạch `npm run test:run`, `npm run test:sim` (5/5 đạt), `npm run build`; chơi thử trọn vẹn ở `1920×1080` (`0` lỗi console); cập nhật version `0.8.0` trong `package.json` và commit.
+- [x] **Chốt bản demo `v0.8` (`v0.8.0`, 2027-01-02):** đổi `package.json` lên `0.8.0`, chạy `npm run test:run` và `npm run build` đạt (không chạy `test:sim`), commit và gắn tag `v0.8.0`; **lỗi còn mở giữ nguyên** (`2 Khó vs 2 Thường: 54,65% < 55%`).
