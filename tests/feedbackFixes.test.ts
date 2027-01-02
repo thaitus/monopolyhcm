@@ -14,15 +14,6 @@ import {
 } from '../src/ui/dialogModels';
 import { BOARD_TILES } from '../src/data';
 
-function findSeedForRoll(predicate: (dice: [number, number], isDouble: boolean) => boolean): number {
-  for (let seed = 1; seed < 50000; seed += 1) {
-    const g = createGame({ seed, players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }, { name: 'D' }] });
-    const r = rollDice(g.rng);
-    if (predicate(r.dice, r.isDouble)) return seed;
-  }
-  throw new Error('Không tìm được seed phù hợp');
-}
-
 describe('Kiểm thử đợt sửa lỗi theo docs/FEEDBACK.md', () => {
   it('mục 1: computeAuctionBidValidation kiểm tra tại chỗ cho ô nhập giá đấu (không cần re-render innerHTML)', () => {
     // Giá hợp lệ
@@ -48,25 +39,35 @@ describe('Kiểm thử đợt sửa lỗi theo docs/FEEDBACK.md', () => {
   });
 
   it('mục 3: qua Xuất phát phải chọn thẻ mưu kế TRƯỚC khi xử lý ô dừng (có thể dùng ngay thẻ vừa chọn)', () => {
-    // Đứng ở #38 Thuế nhà giàu, đổ 7 -> băng qua Xuất phát (#0) đáp xuống #5 Bến xe Miền Đông (của đối thủ)
-    const seed = findSeedForRoll((d, dbl) => !dbl && d[0] + d[1] === 7);
-    let state: GameState = createGame({
-      seed,
-      tacticsEnabled: true,
-      players: [
-        { name: 'Minh', skillId: 'player_main' },
-        { name: 'Cô Sáu', skillId: 'co_sau' },
-        { name: 'Chú Tư', skillId: 'chu_tu' },
-        { name: 'Anh Bảy', skillId: 'anh_bay' },
-      ],
-    });
-    state.players[0].position = 38;
-    state.properties[5].ownerId = 1;
-    state.properties[15].ownerId = 1; // 2 trạm -> thuê 50 tr
-
-    const rolled = applyAction(state, 0, { type: 'roll_dice' });
-    expect(rolled.ok).toBe(true);
-    state = rolled.state;
+    // Tìm seed sao cho đổ ra tổng 7 (không đôi) và hòm CS2 qua Xuất phát ra thẻ 'half_rent'
+    let seed = 1;
+    let rolledState: GameState | null = null;
+    for (let s = 1; s < 50000; s += 1) {
+      const candidate = createGame({
+        seed: s,
+        tacticsEnabled: true,
+        players: [
+          { name: 'Minh', skillId: 'player_main' },
+          { name: 'Cô Sáu', skillId: 'co_sau' },
+          { name: 'Chú Tư', skillId: 'chu_tu' },
+          { name: 'Anh Bảy', skillId: 'anh_bay' },
+        ],
+      });
+      const r = rollDice(candidate.rng);
+      if (r.isDouble || r.dice[0] + r.dice[1] !== 7) continue;
+      candidate.players[0].position = 38;
+      candidate.properties[5].ownerId = 1;
+      candidate.properties[15].ownerId = 1; // 2 trạm -> thuê 50 tr
+      const res = applyAction(candidate, 0, { type: 'roll_dice' });
+      if (res.ok && res.state.phase === 'tactic_choice' && res.state.pendingTacticOffer?.wonCardId === 'half_rent') {
+        seed = s;
+        rolledState = res.state;
+        break;
+      }
+    }
+    expect(rolledState).not.toBeNull();
+    expect(seed).toBeGreaterThan(0);
+    let state: GameState = rolledState!;
 
     // PHẢI vào tactic_choice TRƯỚC khi trừ tiền thuê ở #5 Bến xe Miền Đông!
     expect(state.phase).toBe('tactic_choice');
@@ -74,7 +75,7 @@ describe('Kiểm thử đợt sửa lỗi theo docs/FEEDBACK.md', () => {
     expect(state.players[0].cash).toBe(1700); // Đã nhận +200 qua Xuất phát, CHƯA bị trừ thuê!
     expect(state.players[1].cash).toBe(1500);
 
-    // Chọn ngay thẻ Giảm nửa tiền thuê -> ngay lập tức xử lý ô #5 và vào rent_decision!
+    // Nhận ngay thẻ Giảm nửa tiền thuê từ hòm -> ngay lập tức xử lý ô #5 và vào rent_decision!
     const picked = applyAction(state, 0, { type: 'pick_tactic_card', cardId: 'half_rent' });
     expect(picked.ok).toBe(true);
     state = picked.state;

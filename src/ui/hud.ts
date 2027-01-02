@@ -11,6 +11,7 @@ import {
   GAME_RULES,
   PROPERTY_GROUPS,
   TACTIC_CARDS,
+  TACTIC_RARITIES,
   TACTIC_RULES,
   TOKEN_BASES,
   TUTORIAL_TIP_MAP,
@@ -27,6 +28,7 @@ import {
   type TutorialTipId,
 } from '../data';
 import {
+  buildCrateReel,
   calculateRent,
   canBuildOnTile,
   canDeferCurrentDebt,
@@ -90,11 +92,14 @@ import {
   getAudioSettings,
   isSoundMuted,
   playAchievementSound,
+  playCrateRevealSfx,
+  playCrateSpinSound,
   setMusicMuted,
   setMusicVolume,
   setSfxMuted,
   setSfxVolume,
   setSoundMuted,
+  stopCrateSpinSound,
 } from './audio';
 import {
   getNextCampaignChapterId,
@@ -232,6 +237,8 @@ export class HudOverlay {
   private gameOverReviewingBoard = false;
   private confettiCleanupTimer: number | null = null;
   private audioPopoverOpen = false;
+  private activeCrateGuard: AnimationGuard | null = null;
+  private activeTacticPicker: { playerId: number; cardId: TacticCardId } | null = null;
   private customBidAmount: number | null = null;
   private lastAuctionKey: string | null = null;
   private assetModalOpen = false;
@@ -320,7 +327,8 @@ export class HudOverlay {
       this.assetModalOpen ||
       this.tradeModalOpen ||
       this.skillConfirmOpen ||
-      this.bankruptcyConfirmOpen
+      this.bankruptcyConfirmOpen ||
+      this.activeTacticPicker !== null
     );
   }
 
@@ -348,6 +356,10 @@ export class HudOverlay {
     this.lastCashByPlayer = null;
     this.lastTurnForFloatingCash = -1;
     this.gameOverReviewingBoard = false;
+    this.activeTacticPicker = null;
+    this.activeCrateGuard?.finish();
+    this.activeCrateGuard = null;
+    stopCrateSpinSound();
     this.clearVictoryConfetti();
     this.clearRollingCashTimers();
     this.logPopoverOpen = false;
@@ -2171,6 +2183,47 @@ export class HudOverlay {
         }
       });
     });
+
+    this.root.querySelectorAll<HTMLElement>('[data-use-tactic-card]').forEach((el) => {
+      el.addEventListener('click', () => {
+        if (!this.lastRenderContext || this.lastRenderContext.busy) return;
+        const pid = Number(el.dataset.useTacticPlayer);
+        const cid = el.dataset.useTacticCard as TacticCardId;
+        if (!Number.isInteger(pid) || !cid) return;
+        if (cid === 'instant_cash_100') {
+          this.callbacks.onAction(pid, { type: 'use_tactic_instant_cash' });
+          return;
+        }
+        this.activeTacticPicker = { playerId: pid, cardId: cid };
+        this.modalRenderSignature = '';
+        this.renderActiveTacticPickerModal(this.lastRenderContext.state, pid, cid);
+      });
+    });
+  }
+
+  private getTacticFluentIcon(cid: TacticCardId): FluentIconName {
+    switch (cid) {
+      case 'half_rent':
+        return 'shield';
+      case 'step_adjust':
+        return 'compass';
+      case 'defer_debt':
+        return 'hourglass';
+      case 'tax_free':
+        return 'scroll';
+      case 'instant_cash_100':
+        return 'money_bag';
+      case 'free_rent':
+        return 'fate';
+      case 'go_to_station':
+        return 'bus';
+      case 'choose_dice':
+        return 'dice';
+      case 'free_house':
+        return 'house';
+      case 'free_land':
+        return 'gem';
+    }
   }
 
   private renderPlayerCard(
@@ -2267,15 +2320,26 @@ export class HudOverlay {
 
     const tacticMedallions: string[] = [];
     if (state.tacticsEnabled && !player.bankrupt) {
+      const isHumanOwnTurn =
+        !slotConfig?.isAi &&
+        player.id === decisionPlayerId &&
+        (state.phase === 'pre_roll' || state.phase === 'post_roll');
       for (let slotIdx = 0; slotIdx < TACTIC_RULES.maxCards; slotIdx += 1) {
         const cid = player.tacticCards[slotIdx];
         if (cid) {
           const cardCfg = TACTIC_CARDS[cid];
-          const tFluent: FluentIconName =
-            cid === 'half_rent' ? 'shield' : cid === 'step_adjust' ? 'compass' : 'hourglass';
-          tacticMedallions.push(
-            `<span class="round-medallion tactic-medallion is-filled" title="${escapeHtml(cardCfg.name)}: ${escapeHtml(cardCfg.description)}">${fluentImg(tFluent, 32)}</span>`,
-          );
+          const rarityCfg = TACTIC_RARITIES[cardCfg.rarity];
+          const tFluent = this.getTacticFluentIcon(cid);
+          const canClickUse = isHumanOwnTurn && Boolean(cardCfg.activeUsable);
+          if (canClickUse) {
+            tacticMedallions.push(
+              `<button type="button" class="round-medallion tactic-medallion is-filled is-clickable rarity-${cardCfg.rarity}" data-use-tactic-card="${cid}" data-use-tactic-player="${player.id}" style="border-color:${rarityCfg.color};background:${rarityCfg.bgTint};" title="${escapeHtml(`${cardCfg.name} (${rarityCfg.name}) — Bấm để dùng: ${cardCfg.description}`)}">${fluentImg(tFluent, 30)}</button>`,
+            );
+          } else {
+            tacticMedallions.push(
+              `<span class="round-medallion tactic-medallion is-filled rarity-${cardCfg.rarity}" style="border-color:${rarityCfg.color};background:${rarityCfg.bgTint};" title="${escapeHtml(`${cardCfg.name} (${rarityCfg.name}): ${cardCfg.description}`)}">${fluentImg(tFluent, 30)}</span>`,
+            );
+          }
         } else {
           tacticMedallions.push(
             `<span class="round-medallion tactic-medallion is-empty" title="Ô thẻ mưu kế trống"></span>`,
@@ -4333,6 +4397,11 @@ export class HudOverlay {
                     ${canPay ? `${svgIcon('check_circle', 15)} Trả nợ ${debt.amount} tr (còn ${diff} tr)` : `Cần thêm ${Math.abs(diff)} tr để trả`}
                   </button>
                   ${
+                    debtor.tacticCards.includes('instant_cash_100')
+                      ? `<button class="btn btn-primary" id="btn-debt-instant-cash" type="button" ${busy ? 'disabled' : ''}>${fluentImg('money_bag', 18)} +100 tr</button>`
+                      : ''
+                  }
+                  ${
                     canDeferCurrentDebt(state, debtor.id)
                       ? `<button class="btn btn-warning" id="btn-defer-debt" type="button" ${busy ? 'disabled' : ''}>${svgIcon('clock', 15)} Hoãn nợ 2 vòng (đến Vòng ${state.round + TACTIC_RULES.deferDebtRounds})</button>`
                       : ''
@@ -4369,6 +4438,10 @@ export class HudOverlay {
 
     this.modalHost.querySelector('#btn-pay-debt')?.addEventListener('click', () => {
       this.callbacks.onAction(debtor.id, { type: 'pay_debt' });
+    });
+
+    this.modalHost.querySelector('#btn-debt-instant-cash')?.addEventListener('click', () => {
+      this.callbacks.onAction(debtor.id, { type: 'use_tactic_instant_cash' });
     });
 
     this.modalHost.querySelector('#btn-defer-debt')?.addEventListener('click', () => {
@@ -4941,12 +5014,14 @@ export class HudOverlay {
     const owner = state.players.find((p) => p.id === pending.ownerId);
     const tile = getTile(pending.tileIndex);
     const payerCh = this.characters[payer.id] ?? this.characters[0];
+    const hasFree = payer.tacticCards.includes('free_rent');
+    const hasHalf = payer.tacticCards.includes('half_rent');
     const saved = pending.fullRent - pending.halfRent;
 
     this.modalHost.innerHTML = `
       <div class="modal-backdrop hud-interactive">
         <div class="modal-card">
-          <h2 class="modal-title">${svgIcon('shield', 15)} Giảm nửa tiền thuê?</h2>
+          <h2 class="modal-title">${svgIcon('shield', 15)} ${hasFree ? 'Miễn hoặc giảm tiền thuê?' : 'Giảm nửa tiền thuê?'}</h2>
           <p class="modal-subtitle">
             <strong style="color:${payerCh.color};">${escapeHtml(payer.name)}</strong> dừng tại <strong>${escapeHtml(tile.name)}</strong> (của ${escapeHtml(owner?.name ?? 'đối thủ')}).
           </p>
@@ -4956,15 +5031,24 @@ export class HudOverlay {
               <strong class="text-expense">-${formatMoney(pending.fullRent)}</strong>
             </div>
             <div class="metric-card">
-              <span>Dùng thẻ còn</span>
-              <strong class="text-income">-${formatMoney(pending.halfRent)} (tiết kiệm ${saved} tr)</strong>
+              <span>${hasFree ? 'Miễn thuê còn' : 'Giảm nửa còn'}</span>
+              <strong class="text-income">${hasFree ? '0 tr (miễn 100%)' : `-${formatMoney(pending.halfRent)} (tiết kiệm ${saved} tr)`}</strong>
             </div>
           </div>
           ${
             isAiTurn
               ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Đang chờ ${escapeHtml(payer.name)} quyết định dùng thẻ...</div>`
               : `<div class="modal-actions">
-                  <button class="btn btn-success btn-lg" id="btn-use-half-rent" type="button" ${busy ? 'disabled' : ''}>${svgIcon('shield', 15)} Dùng thẻ (trả ${pending.halfRent} tr)</button>
+                  ${
+                    hasFree
+                      ? `<button class="btn btn-success btn-lg" id="btn-use-free-rent" type="button" ${busy ? 'disabled' : ''}>${fluentImg('fate', 18)} Miễn tiền thuê (0 tr)</button>`
+                      : ''
+                  }
+                  ${
+                    hasHalf
+                      ? `<button class="btn ${hasFree ? 'btn-primary' : 'btn-success btn-lg'}" id="btn-use-half-rent" type="button" ${busy ? 'disabled' : ''}>${svgIcon('shield', 15)} Giảm nửa (trả ${pending.halfRent} tr)</button>`
+                      : ''
+                  }
                   <button class="btn btn-outline" id="btn-pay-full-rent" type="button" ${busy ? 'disabled' : ''}>Giữ thẻ (trả đủ ${pending.fullRent} tr)</button>
                 </div>`
           }
@@ -4972,6 +5056,9 @@ export class HudOverlay {
       </div>
     `;
 
+    this.modalHost.querySelector('#btn-use-free-rent')?.addEventListener('click', () => {
+      this.callbacks.onAction(payer.id, { type: 'use_tactic_free_rent' });
+    });
     this.modalHost.querySelector('#btn-use-half-rent')?.addEventListener('click', () => {
       this.callbacks.onAction(payer.id, { type: 'use_tactic_half_rent' });
     });
@@ -4980,118 +5067,374 @@ export class HudOverlay {
     });
   }
 
+  private renderActiveTacticPickerModal(
+    state: GameState,
+    playerId: number,
+    cardId: TacticCardId,
+  ): void {
+    const cardCfg = TACTIC_CARDS[cardId];
+    const rarityCfg = TACTIC_RARITIES[cardCfg.rarity];
+    const player = state.players.find((p) => p.id === playerId);
+    if (!player) return;
+
+    let bodyHtml = '';
+    if (cardId === 'go_to_station') {
+      const stations = getStationTiles().filter((st) => st.index !== player.position);
+      bodyHtml = `
+        <div class="tactic-picker-grid">
+          ${stations
+            .map((st) => {
+              const prop = state.properties[st.index];
+              const wrapsGo = st.index < player.position;
+              const status =
+                prop.ownerId === null
+                  ? `Trống (${st.price} tr)`
+                  : prop.ownerId === playerId
+                    ? 'Của bạn'
+                    : `Của ${escapeHtml(state.players[prop.ownerId]?.name ?? 'AI')}`;
+              return `
+                <button class="btn btn-outline tactic-pick-item" type="button" data-picker-station="${st.index}">
+                  <strong>${escapeHtml(st.name)}</strong>
+                  <span>${status}${wrapsGo ? ' • Qua Xuất phát' : ''}</span>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    } else if (cardId === 'choose_dice') {
+      bodyHtml = `
+        <div class="tactic-dice-grid">
+          ${Array.from({ length: 11 }, (_, i) => i + 2)
+            .map((total) => {
+              const destIdx = (player.position + total) % GAME_RULES.boardSize;
+              const dest = getTile(destIdx);
+              return `
+                <button class="btn btn-outline tactic-dice-btn" type="button" data-picker-dice="${total}">
+                  <strong>${total}</strong>
+                  <span>${escapeHtml(dest.name)}</span>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    } else if (cardId === 'free_house') {
+      const buildable = BOARD_TILES.filter(
+        (t) => isPropertyTile(t) && canBuildOnTile(state, playerId, t.index).ok,
+      );
+      bodyHtml =
+        buildable.length === 0
+          ? '<div class="mini-empty" style="text-align:center;padding:18px 0;">Chưa có ô nào đủ điều kiện xây (cần đủ nhóm màu, tuân thủ xây đều và còn nhà/cao ốc ngân hàng).</div>'
+          : `<div class="tactic-picker-grid">
+              ${buildable
+                .map((t) => {
+                  const prop = state.properties[t.index];
+                  const nextLabel = prop.houses >= GAME_RULES.maxHousesPerProperty ? 'Lên Cao ốc' : `Nhà thứ ${prop.houses + 1}`;
+                  return `
+                    <button class="btn btn-outline tactic-pick-item" type="button" data-picker-house="${t.index}">
+                      <strong>${escapeHtml(t.name)}</strong>
+                      <span>${nextLabel} • 0 tr</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>`;
+    } else if (cardId === 'free_land') {
+      const freeTiles = BOARD_TILES.filter(
+        (t) => isPurchasableTile(t) && state.properties[t.index]?.ownerId === null,
+      );
+      bodyHtml =
+        freeTiles.length === 0
+          ? '<div class="mini-empty" style="text-align:center;padding:18px 0;">Bàn cờ không còn ô đất trống nào.</div>'
+          : `<div class="tactic-picker-grid is-scroll">
+              ${freeTiles
+                .map((t) => {
+                  const price = isPurchasableTile(t) ? t.price : 0;
+                  return `
+                    <button class="btn btn-outline tactic-pick-item" type="button" data-picker-land="${t.index}">
+                      <strong>${escapeHtml(t.name)}</strong>
+                      <span>Giá gốc ${price} tr → 0 tr</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>`;
+    }
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card wide dialog-v2">
+          <div class="dialog-v2-head" style="background:${rarityCfg.color};">
+            <div class="dialog-v2-head-left">
+              <div class="dialog-v2-hero-icon">${fluentImg(this.getTacticFluentIcon(cardId), 34)}</div>
+              <div>
+                <div class="dialog-banner-eyebrow">THẺ ${rarityCfg.name.toUpperCase()}</div>
+                <h2 class="dialog-banner-title">${escapeHtml(cardCfg.name)}</h2>
+              </div>
+            </div>
+            <button class="btn btn-sm btn-outline" id="btn-close-tactic-picker" type="button">Đóng</button>
+          </div>
+          ${bodyHtml}
+        </div>
+      </div>
+    `;
+
+    const close = () => {
+      this.activeTacticPicker = null;
+      this.modalRenderSignature = '';
+      this.modalHost.innerHTML = '';
+    };
+    this.modalHost.querySelector('#btn-close-tactic-picker')?.addEventListener('click', close);
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-picker-station]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.pickerStation);
+        close();
+        this.callbacks.onAction(playerId, { type: 'use_tactic_go_to_station', tileIndex: idx });
+      });
+    });
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-picker-dice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const total = Number(btn.dataset.pickerDice);
+        close();
+        this.callbacks.onAction(playerId, { type: 'use_tactic_choose_dice', total });
+      });
+    });
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-picker-house]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.pickerHouse);
+        close();
+        this.callbacks.onAction(playerId, { type: 'use_tactic_free_house', tileIndex: idx });
+      });
+    });
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-picker-land]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.pickerLand);
+        close();
+        this.callbacks.onAction(playerId, { type: 'use_tactic_free_land', tileIndex: idx });
+      });
+    });
+  }
+
   private renderTacticChoiceModal(state: GameState, busy: boolean, isAiTurn: boolean): void {
     const pending = state.pendingTacticOffer;
     if (!pending) return;
     const player = state.players.find((p) => p.id === pending.playerId)!;
     const ch = this.characters[player.id] ?? this.characters[0];
+    const wonCardId: TacticCardId = pending.wonCardId ?? pending.options[0];
+    const wonCfg = TACTIC_CARDS[wonCardId];
+    const wonRarity = TACTIC_RARITIES[wonCfg.rarity];
     const isFull = player.tacticCards.length >= TACTIC_RULES.maxCards;
 
-    let selectedReplaceIdx = 0;
-    const renderHtml = () => {
-      const replaceHtml = isFull
-        ? `
-          <div class="tactic-replace-box">
-            <div class="tactic-replace-title">Bạn đang giữ tối đa ${TACTIC_RULES.maxCards}/${TACTIC_RULES.maxCards} thẻ — chọn thẻ cũ muốn đổi:</div>
-            <div class="tactic-replace-list">
-              ${player.tacticCards
-                .map(
-                  (cid, idx) => `
-                  <label class="tactic-replace-item ${idx === selectedReplaceIdx ? 'selected' : ''}">
-                    <input type="radio" name="tactic-replace" value="${idx}" ${idx === selectedReplaceIdx ? 'checked' : ''} />
-                    <span>${iconForSymbol(TACTIC_CARDS[cid].icon, 15)} <strong>${escapeHtml(TACTIC_CARDS[cid].name)}</strong></span>
-                  </label>`,
-                )
-                .join('')}
-            </div>
-          </div>
-        `
-        : '';
+    this.activeCrateGuard?.finish();
+    this.activeCrateGuard = null;
+    stopCrateSpinSound();
 
-      const optionsHtml = pending.options
-        .map((cid: TacticCardId) => {
-          const card = TACTIC_CARDS[cid];
-          const tFluent: FluentIconName =
-            cid === 'half_rent' ? 'shield' : cid === 'step_adjust' ? 'compass' : 'hourglass';
-          const shortEffect =
-            cid === 'half_rent'
-              ? 'Giảm 50% tiền thuê\n1 lần trả'
-              : cid === 'step_adjust'
-                ? 'Chỉnh +1 hoặc −1\nbước xúc xắc'
-                : 'Hoãn trả nợ\n2 vòng liền';
-          const bandClass =
-            cid === 'half_rent'
-              ? 'band-blue'
-              : cid === 'step_adjust'
-                ? 'band-orange'
-                : 'band-violet';
-          return `
-            <button
-              class="tactic-playing-card ${bandClass}"
-              type="button"
-              data-pick-tactic="${cid}"
-              ${busy || isAiTurn ? 'disabled' : ''}
-            >
-              <span class="tactic-card-band">MƯU KẾ</span>
-              <div class="tactic-card-art">${fluentImg(tFluent, 58)}</div>
-              <strong class="tactic-card-name">${escapeHtml(card.name)}</strong>
-              <span class="tactic-card-effect">${escapeHtml(shortEffect).replace('\n', '<br/>')}</span>
-            </button>
-          `;
-        })
-        .join('');
-
+    // AI mở hòm nhanh gọn, không bắt người chơi chờ 6 giây
+    if (isAiTurn) {
       this.modalHost.innerHTML = `
         <div class="modal-backdrop hud-interactive">
-          <div class="modal-card wide dialog-v2 dialog-tactic">
+          <div class="modal-card dialog-v2 dialog-crate">
             <div class="dialog-v2-head head-tactic">
               <div class="dialog-v2-head-left">
-                <div class="dialog-v2-hero-icon">${fluentImg('card', 34)}</div>
+                <div class="dialog-v2-hero-icon">${fluentImg('card', 32)}</div>
                 <div>
-                  <div class="dialog-banner-eyebrow">QUA XUẤT PHÁT • ${escapeHtml(player.name)}</div>
-                  <h2 class="dialog-banner-title">Chọn 1 lá bài (${player.tacticCards.length}/${TACTIC_RULES.maxCards})</h2>
+                  <div class="dialog-banner-eyebrow">QUA XUẤT PHÁT</div>
+                  <h2 class="dialog-banner-title">${escapeHtml(player.name)} đang mở hòm...</h2>
                 </div>
               </div>
               <span class="tactic-head-badge" style="color:${ch.color};background:${ch.accentColor};">${escapeHtml(ch.ownerMark)}</span>
             </div>
-            ${replaceHtml}
-            <div class="tactic-cards-row">${optionsHtml}</div>
-            ${
-              isAiTurn
-                ? `<div class="ai-wait-banner">${svgIcon('robot', 15)} Chờ ${escapeHtml(player.name)} chọn...</div>`
-                : `<div class="modal-actions">
-                    <button class="btn btn-outline" id="btn-skip-tactic" type="button" ${busy ? 'disabled' : ''}>Bỏ qua</button>
-                  </div>`
-            }
+            <div class="ai-wait-banner">${svgIcon('robot', 15)} Đang mở hòm mưu kế...</div>
           </div>
         </div>
       `;
+      return;
+    }
 
-      this.modalHost.querySelectorAll<HTMLInputElement>('input[name="tactic-replace"]').forEach((inp) => {
-        inp.addEventListener('change', () => {
-          selectedReplaceIdx = Number(inp.value);
-          this.modalHost.querySelectorAll('.tactic-replace-item').forEach((el, idx) => {
-            el.classList.toggle('selected', idx === selectedReplaceIdx);
-          });
-        });
-      });
+    const reelSeed = pending.reelSeed ?? state.turn * 9973 + 17;
+    const landingOffset = pending.landingOffset ?? 0;
+    const reel = buildCrateReel(wonCardId, reelSeed);
+    const slotPitch = 144; // 134px card + 10px gap
+    const spinDurationMs = this.lastSkipAnimations
+      ? 0
+      : scaleAnimationDuration(TACTIC_RULES.crateSpinDurationMs, this.lastSpeedMultiplier, 1200);
 
-      this.modalHost.querySelectorAll<HTMLButtonElement>('[data-pick-tactic]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const cardId = btn.dataset.pickTactic as TacticCardId;
-          this.callbacks.onAction(player.id, {
-            type: 'pick_tactic_card',
-            cardId,
-            replaceIndex: isFull ? selectedReplaceIdx : undefined,
-          });
-        });
-      });
+    let selectedReplaceIdx = 0;
+    let revealed = spinDurationMs === 0;
 
-      this.modalHost.querySelector('#btn-skip-tactic')?.addEventListener('click', () => {
-        this.callbacks.onAction(player.id, { type: 'pick_tactic_card', cardId: null });
-      });
+    const reelHtml = reel
+      .map((cid, idx) => {
+        const cfg = TACTIC_CARDS[cid];
+        const r = TACTIC_RARITIES[cfg.rarity];
+        const isGold = cfg.rarity === 'gold';
+        const isWinSlot = idx === TACTIC_RULES.crateWinIndex;
+        return `
+          <div
+            class="crate-slot rarity-${cfg.rarity} ${isWinSlot ? 'is-win-slot' : ''}"
+            data-crate-slot="${idx}"
+            style="--rarity-color:${r.color};--rarity-bg:${r.bgTint};"
+          >
+            <div class="crate-slot-art">
+              ${isGold ? '<span class="crate-gold-q">?</span>' : fluentImg(this.getTacticFluentIcon(cid), 44)}
+            </div>
+            <div class="crate-slot-name">${isGold ? 'BÍ ẨN' : escapeHtml(cfg.shortName)}</div>
+            <span class="crate-slot-bar" style="background:${r.color};"></span>
+          </div>
+        `;
+      })
+      .join('');
+
+    const replaceHtml = isFull
+      ? `
+        <div class="tactic-replace-box">
+          <div class="tactic-replace-title">Đã đủ ${TACTIC_RULES.maxCards}/${TACTIC_RULES.maxCards} lá — chọn 1 lá cũ để đổi hoặc bỏ qua:</div>
+          <div class="tactic-replace-list">
+            ${player.tacticCards
+              .map((cid, idx) => {
+                const c = TACTIC_CARDS[cid];
+                const r = TACTIC_RARITIES[c.rarity];
+                return `
+                  <label class="tactic-replace-item ${idx === selectedReplaceIdx ? 'selected' : ''}" style="border-color:${r.color};">
+                    <input type="radio" name="tactic-replace" value="${idx}" ${idx === selectedReplaceIdx ? 'checked' : ''} />
+                    <span>${fluentImg(this.getTacticFluentIcon(cid), 18)} <strong>${escapeHtml(c.name)}</strong></span>
+                  </label>`;
+              })
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop hud-interactive">
+        <div class="modal-card wide dialog-v2 dialog-crate">
+          <div class="dialog-v2-head head-tactic">
+            <div class="dialog-v2-head-left">
+              <div class="dialog-v2-hero-icon">${fluentImg('card', 34)}</div>
+              <div>
+                <div class="dialog-banner-eyebrow">QUA XUẤT PHÁT • ${escapeHtml(player.name)}</div>
+                <h2 class="dialog-banner-title">Mở Hòm Mưu Kế (${player.tacticCards.length}/${TACTIC_RULES.maxCards})</h2>
+              </div>
+            </div>
+            <span class="tactic-head-badge" style="color:${ch.color};background:${ch.accentColor};">${escapeHtml(ch.ownerMark)}</span>
+          </div>
+
+          <div class="crate-viewport" id="crate-viewport">
+            <div class="crate-center-line" aria-hidden="true"></div>
+            <div class="crate-track" id="crate-track">${reelHtml}</div>
+          </div>
+
+          <div class="crate-reveal-panel ${revealed ? 'is-revealed' : ''}" id="crate-reveal-panel" style="--rarity-color:${wonRarity.color};--rarity-glow:${wonRarity.glowColor};--rarity-bg:${wonRarity.bgTint};">
+            <div class="crate-reveal-card">
+              <div class="crate-reveal-art">${fluentImg(this.getTacticFluentIcon(wonCardId), 54)}</div>
+              <div class="crate-reveal-info">
+                <span class="crate-rarity-pill" style="background:${wonRarity.color};">${escapeHtml(wonRarity.name)} • ${wonRarity.ratePercent}%</span>
+                <strong class="crate-reveal-name">${escapeHtml(wonCfg.name)}</strong>
+                <div class="crate-reveal-desc">${escapeHtml(wonCfg.description)}</div>
+              </div>
+            </div>
+            ${replaceHtml}
+          </div>
+
+          <div class="modal-actions" id="crate-actions-row">
+            <button class="btn btn-outline" id="btn-crate-skip-spin" type="button" ${revealed ? 'hidden' : ''}>Bỏ qua quay</button>
+            <button class="btn btn-success btn-lg" id="btn-crate-claim" type="button" ${!revealed || busy ? 'hidden' : ''}>
+              ${isFull ? 'Đổi lá đã chọn' : 'Nhận lá bài'}
+            </button>
+            <button class="btn btn-outline" id="btn-skip-tactic" type="button" ${!revealed || busy ? 'hidden' : ''}>Bỏ qua</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const viewportEl = this.modalHost.querySelector<HTMLElement>('#crate-viewport');
+    const trackEl = this.modalHost.querySelector<HTMLElement>('#crate-track');
+    const revealPanel = this.modalHost.querySelector<HTMLElement>('#crate-reveal-panel');
+    const skipSpinBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-crate-skip-spin');
+    const claimBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-crate-claim');
+    const skipTacticBtn = this.modalHost.querySelector<HTMLButtonElement>('#btn-skip-tactic');
+
+    const viewportWidth = viewportEl?.clientWidth || 720;
+    const winSlotCenter = TACTIC_RULES.crateWinIndex * slotPitch + 67;
+    const finalTranslateX = -(winSlotCenter - viewportWidth / 2 + landingOffset * 134);
+
+    const completeReveal = (withFlash: boolean): void => {
+      revealed = true;
+      stopCrateSpinSound();
+      if (trackEl) {
+        trackEl.style.transition = 'none';
+        trackEl.style.transform = `translate3d(${finalTranslateX.toFixed(1)}px, 0, 0)`;
+      }
+      // Nếu trúng Vàng, lật "?" thành icon thật trên ô thắng
+      if (wonCfg.rarity === 'gold') {
+        const winSlotEl = trackEl?.querySelector<HTMLElement>(`[data-crate-slot="${TACTIC_RULES.crateWinIndex}"]`);
+        if (winSlotEl) {
+          const artEl = winSlotEl.querySelector('.crate-slot-art');
+          const nameEl = winSlotEl.querySelector('.crate-slot-name');
+          if (artEl) artEl.innerHTML = fluentImg(this.getTacticFluentIcon(wonCardId), 44);
+          if (nameEl) nameEl.textContent = wonCfg.shortName;
+        }
+      }
+      if (revealPanel) {
+        revealPanel.classList.add('is-revealed');
+        if (withFlash && !this.lastSkipAnimations) {
+          revealPanel.classList.add('is-flashing');
+          playCrateRevealSfx(wonRarity.tierRank);
+        }
+      }
+      if (skipSpinBtn) skipSpinBtn.hidden = true;
+      if (claimBtn) claimBtn.hidden = false;
+      if (skipTacticBtn) skipTacticBtn.hidden = false;
     };
 
-    renderHtml();
+    if (spinDurationMs === 0) {
+      completeReveal(false);
+    } else if (trackEl) {
+      trackEl.style.transform = 'translate3d(0px, 0, 0)';
+      playCrateSpinSound();
+      window.requestAnimationFrame(() => {
+        if (!trackEl.isConnected) return;
+        trackEl.style.transition = `transform ${spinDurationMs}ms cubic-bezier(0.08, 0.88, 0.14, 1)`;
+        trackEl.style.transform = `translate3d(${finalTranslateX.toFixed(1)}px, 0, 0)`;
+      });
+      this.activeCrateGuard = createAnimationGuard(
+        () => {
+          this.activeCrateGuard = null;
+          completeReveal(true);
+        },
+        spinDurationMs + 120,
+        () => stopCrateSpinSound(),
+        (cb, ms) => window.setTimeout(cb, ms),
+        (id) => window.clearTimeout(id),
+      );
+    }
+
+    skipSpinBtn?.addEventListener('click', () => {
+      this.activeCrateGuard?.finish();
+    });
+
+    this.modalHost.querySelectorAll<HTMLInputElement>('input[name="tactic-replace"]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        selectedReplaceIdx = Number(inp.value);
+        this.modalHost.querySelectorAll('.tactic-replace-item').forEach((el, idx) => {
+          el.classList.toggle('selected', idx === selectedReplaceIdx);
+        });
+      });
+    });
+
+    claimBtn?.addEventListener('click', () => {
+      stopCrateSpinSound();
+      this.callbacks.onAction(player.id, {
+        type: 'pick_tactic_card',
+        cardId: wonCardId,
+        replaceIndex: isFull ? selectedReplaceIdx : undefined,
+      });
+    });
+
+    skipTacticBtn?.addEventListener('click', () => {
+      stopCrateSpinSound();
+      this.callbacks.onAction(player.id, { type: 'pick_tactic_card', cardId: null });
+    });
   }
 }

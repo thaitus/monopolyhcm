@@ -28,6 +28,21 @@
   - Thẻ **hoãn nợ**: hoãn đúng **2 vòng**; đang có khoản nợ hoãn thì **không được mua đất hay xây nhà**; mỗi lúc **chỉ được hoãn 1 khoản nợ**; hết hạn mà không trả được thì **phá sản**.
   - Thẻ **±1 bước**: dùng **sau khi đổ xúc xắc, trước khi quân cờ di chuyển**.
   - **Sự kiện thành phố**: cứ 5 vòng có 1 sự kiện kéo dài 2 vòng, báo trước 1 vòng; chọn sự kiện bằng **PRNG có seed**; **không chồng nhau**.
+- **Luật mới thay `SPEC` — Mở hòm thẻ mưu kế kiểu CS2 (2027-01-01, chờ duyệt, chưa commit):**
+  - Thay cơ chế cũ "qua Xuất phát chọn 1 trong 3 thẻ mưu kế" bằng **mở hòm quay ngang kiểu CS2**.
+  - **5 bậc & tỉ lệ (tổng 100,00%, cùng bậc chia đều):**
+    - **Xanh (`79,92%`):** giảm nửa tiền thuê (`half_rent`), chỉnh `±1` bước (`step_adjust`), hoãn nợ 2 vòng (`defer_debt`).
+    - **Tím (`15,98%`):** miễn thuế 1 lần (`tax_free`), nhận ngay `100 tr` (`instant_cash_100`).
+    - **Hồng (`3,20%`):** miễn tiền thuê 1 lần (`free_rent`), đi tới bến bất kỳ (`go_to_station`).
+    - **Đỏ (`0,64%`):** tự chọn tổng xúc xắc 2–12 (`choose_dice`), xây 1 nhà miễn phí (`free_house`).
+    - **Vàng (`0,26%`):** lấy 1 ô đất trống bất kỳ, không mất tiền (`free_land`).
+  - Giữ tối đa **3 lá**; đầy thì đổi 1 lá cũ hoặc bỏ qua. `free_house` vẫn tuân thủ **luật xây đều** và **số nhà/cao ốc ngân hàng**.
+  - **Logic:** kết quả quyết định **trước** bằng `state.rng` (`rollTacticCrate` / `createPendingCrateOffer`), hoạt ảnh chỉ diễn lại (dải thẻ ngang chậm dần ~`6s` ở `1×`, dừng lệch ngẫu nhiên trong ô trúng, viền màu theo bậc, ô Vàng hiện `"?"` trên dải, lộ bài lóe sáng theo màu).
+  - Âm thanh: dùng `src/assets/sounds/gambling.mp3`. Theo `1×/2×/4×` và nút `Bỏ qua`. AI mở nhanh và biết dùng toàn bộ lá mới. Tắt thẻ mưu kế (`tacticsEnabled: false`) thì game chạy như cũ.
+  - **Kết quả kiểm tra (`test:run` `23/23` / `134/134`, `build` đạt; `test:sim` `5/6` đạt, `12/13` test):**
+    - `fullBalanceSimulation.test.ts` (1.000 ván bật đủ 3 tính năng): **hòa `5,60%` (`56/1000`, đạt `≤ 10%`)**, lỗi `0`, TB `84,55` vòng (kết thúc `59,91`).
+    - 4 nhân vật: **Minh `24,47%` (`231/944`)**, **Cô Sáu `25,95%` (`245/944`)**, **Chú Tư `24,89%` (`235/944`)**, **Anh Bảy `24,68%` (`233/944`)**.
+    - Chưa chỉnh cân bằng: `2 Khó vs 2 Thường` (`seed 9100001`) đạt `54,65%` (`535/979`, thiếu `0,35%` so với ngưỡng `55%`, hòa `2,10%`); `2 Khó vs 2 Dễ` đạt `76,71%` (`764/996`, hòa `0,40%`); `campaignSimulation` đạt **4/4** (`C4` `19,8%`).
 - **Quy tắc Giai đoạn 6 đã chốt (6A / 6B / 6C):**
   - Cả **4 nhân vật gốc** (`Minh`, `Cô Sáu`, `Chú Tư`, `Anh Bảy`) đều mở sẵn ngay từ đầu.
   - **File lưu (`6A`):** phải có số phiên bản (`version`, hiện là `v1`); gặp bản cũ, bản mới hơn hoặc file hỏng thì báo lỗi rõ ràng, **tuyệt đối không làm sập game**.

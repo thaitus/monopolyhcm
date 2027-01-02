@@ -67,6 +67,12 @@ export interface PendingRentDecisionState {
 export interface PendingTacticOfferState {
   playerId: number;
   options: TacticCardId[];
+  /** Lá trúng thưởng quyết định trước bằng state.rng khi mở hòm kiểu CS2. */
+  wonCardId?: TacticCardId;
+  /** Seed cục bộ dựng dải thẻ quay hòm (không làm thay đổi state.rng). */
+  reelSeed?: number;
+  /** Độ lệch dừng ngẫu nhiên trong ô trúng thưởng ([-0.36..+0.36]). */
+  landingOffset?: number;
 }
 
 export interface PendingLandingAfterTacticState {
@@ -241,7 +247,13 @@ export type GameAction =
   | { type: 'choose_step_adjust'; delta: -1 | 0 | 1 }
   | { type: 'pay_rent_full' }
   | { type: 'use_tactic_half_rent' }
+  | { type: 'use_tactic_free_rent' }
   | { type: 'use_tactic_defer_debt' }
+  | { type: 'use_tactic_instant_cash' }
+  | { type: 'use_tactic_go_to_station'; tileIndex: number }
+  | { type: 'use_tactic_choose_dice'; total: number }
+  | { type: 'use_tactic_free_house'; tileIndex: number }
+  | { type: 'use_tactic_free_land'; tileIndex: number }
   | { type: 'pay_deferred_debt' }
   | { type: 'pick_tactic_card'; cardId: TacticCardId | null; replaceIndex?: number }
   | { type: 'pay_jail_bail' }

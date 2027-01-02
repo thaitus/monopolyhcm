@@ -68,6 +68,9 @@ export function cloneState(state: GameState): GameState {
       ? {
           playerId: state.pendingTacticOffer.playerId,
           options: state.pendingTacticOffer.options.slice(),
+          wonCardId: state.pendingTacticOffer.wonCardId,
+          reelSeed: state.pendingTacticOffer.reelSeed,
+          landingOffset: state.pendingTacticOffer.landingOffset,
         }
       : null,
     pendingLandingAfterTactic: state.pendingLandingAfterTactic

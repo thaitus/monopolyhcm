@@ -167,7 +167,7 @@ describe('Đợt 5B: Sự kiện thành phố và Thẻ mưu kế', () => {
     expect(getEffectivePurchasePrice(state, 0, 39).discount).toBe(50); // 380 * 0.15 = 57 -> trần 50
   });
 
-  it('thẻ mưu kế: qua Xuất phát chọn 1 trong 3, tối đa 3 thẻ (phải đổi hoặc bỏ qua khi đầy)', () => {
+  it('thẻ mưu kế: qua Xuất phát mở hòm kiểu CS2 (1 lá trúng định trước bằng RNG), tối đa 3 thẻ (phải đổi hoặc bỏ qua khi đầy)', () => {
     const seed = findSeedWithRoll((d, dbl) => !dbl && d[0] + d[1] === 5);
     let state = makeGame({ seed, tacticsEnabled: true });
     state.players[0].position = 37; // +5 -> #2 Khí vận (qua Xuất phát)
@@ -176,27 +176,29 @@ describe('Đợt 5B: Sự kiện thành phố và Thẻ mưu kế', () => {
     expect(rolled.ok).toBe(true);
     state = rolled.state;
     expect(state.phase).toBe('tactic_choice');
-    expect(state.pendingTacticOffer?.options).toEqual(['half_rent', 'step_adjust', 'defer_debt']);
+    const wonCard = state.pendingTacticOffer?.wonCardId;
+    expect(wonCard).toBeDefined();
+    expect(state.pendingTacticOffer?.options).toEqual([wonCard]);
 
-    const picked = applyAction(state, 0, { type: 'pick_tactic_card', cardId: 'half_rent' });
+    const picked = applyAction(state, 0, { type: 'pick_tactic_card', cardId: wonCard! });
     expect(picked.ok).toBe(true);
-    expect(picked.state.players[0].tacticCards).toEqual(['half_rent']);
+    expect(picked.state.players[0].tacticCards).toEqual([wonCard]);
     expect(picked.state.phase).toBe('post_roll');
 
     // Khi đầy 3 thẻ: không có replaceIndex phải bị chặn, có replaceIndex thì đổi đúng thẻ
     state = picked.state;
     state.players[0].tacticCards = ['half_rent', 'step_adjust', 'defer_debt'];
-    state.pendingTacticOffer = { playerId: 0, options: ['half_rent', 'step_adjust', 'defer_debt'] };
+    state.pendingTacticOffer = { playerId: 0, options: ['free_rent'], wonCardId: 'free_rent' };
     state.phase = 'tactic_choice';
-    expect(applyAction(state, 0, { type: 'pick_tactic_card', cardId: 'half_rent' }).ok).toBe(false);
+    expect(applyAction(state, 0, { type: 'pick_tactic_card', cardId: 'free_rent' }).ok).toBe(false);
 
     const replaced = applyAction(state, 0, {
       type: 'pick_tactic_card',
-      cardId: 'half_rent',
+      cardId: 'free_rent',
       replaceIndex: 2,
     });
     expect(replaced.ok).toBe(true);
-    expect(replaced.state.players[0].tacticCards).toEqual(['half_rent', 'step_adjust', 'half_rent']);
+    expect(replaced.state.players[0].tacticCards).toEqual(['half_rent', 'step_adjust', 'free_rent']);
   });
 
   it('thẻ ±1 bước: dừng sau khi đổ xúc xắc, trước khi quân cờ di chuyển', () => {

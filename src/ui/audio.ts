@@ -1,6 +1,7 @@
 import bankruptWavUrl from '../assets/sounds/bankrupt.wav';
 import buyPropertyWavUrl from '../assets/sounds/buy-property.wav';
 import collectStartMoneyWavUrl from '../assets/sounds/collect-start-money.wav';
+import gamblingMp3Url from '../assets/sounds/gambling.mp3';
 import payRentWavUrl from '../assets/sounds/pay-rent.wav';
 import receiveRentWavUrl from '../assets/sounds/receive-rent.wav';
 
@@ -108,6 +109,7 @@ let bgmStepIndex = 0;
 
 const wavCache = new Map<string, HTMLAudioElement>();
 const lastPlayedByKey = new Map<string, number>();
+let crateSpinAudio: HTMLAudioElement | null = null;
 
 function loadSettingsFromStorage(): AudioSettings {
   try {
@@ -409,6 +411,67 @@ export function playCollectStartMoneySfx(): void {
 
 export function playBankruptSfx(): void {
   playWav('bankrupt', 0.9, 300);
+}
+
+/** Âm thanh quay hòm kiểu CS2 (gambling.mp3 trong src/assets/sounds/). */
+export function playCrateSpinSound(): void {
+  stopCrateSpinSound();
+  if (currentSkipAnimations || currentSettings.sfxMuted || currentSettings.sfxVolume <= 0.001) {
+    return;
+  }
+  try {
+    if (!crateSpinAudio) {
+      crateSpinAudio = new Audio(gamblingMp3Url);
+      crateSpinAudio.preload = 'auto';
+    }
+    crateSpinAudio.currentTime = 0;
+    crateSpinAudio.playbackRate = currentSpeed === 4 ? 1.8 : currentSpeed === 2 ? 1.3 : 1;
+    crateSpinAudio.volume = clampVolume(currentSettings.sfxVolume * 0.85);
+    const p = crateSpinAudio.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {});
+    }
+  } catch {
+    // ignore playback errors
+  }
+}
+
+export function stopCrateSpinSound(): void {
+  if (!crateSpinAudio) return;
+  try {
+    crateSpinAudio.pause();
+    crateSpinAudio.currentTime = 0;
+  } catch {
+    // ignore
+  }
+}
+
+export function playCrateRevealSfx(tierRank: number): void {
+  if (currentSkipAnimations) return;
+  if (!canPlaySfxKey('synth:crate_reveal', 200)) return;
+  const ctx = ensureAudioContext();
+  if (!ctx || !sfxGainNode) return;
+  const now = ctx.currentTime;
+  const notes =
+    tierRank >= 5
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+      : tierRank >= 3
+        ? [523.25, 659.25, 987.77]
+        : [440, 659.25];
+  notes.forEach((freq, idx) => {
+    const t = now + idx * 0.06;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = tierRank >= 4 ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(0.18, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+    osc.connect(gain);
+    gain.connect(sfxGainNode!);
+    osc.start(t);
+    osc.stop(t + 0.38);
+  });
 }
 
 // ===== 4 SFX tự tổng hợp bằng Web Audio =====

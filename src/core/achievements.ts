@@ -366,6 +366,24 @@ export function updateProgressFromAction(params: UpdateProgressFromActionParams)
   if (params.actorId === hId && params.action.type === 'use_tactic_half_rent') {
     addUniqueTactic(tracking.tacticTypesUsed, 'half_rent');
   }
+  if (params.actorId === hId && params.action.type === 'use_tactic_free_rent') {
+    addUniqueTactic(tracking.tacticTypesUsed, 'free_rent');
+  }
+  if (params.actorId === hId && params.action.type === 'use_tactic_instant_cash') {
+    addUniqueTactic(tracking.tacticTypesUsed, 'instant_cash_100');
+  }
+  if (params.actorId === hId && params.action.type === 'use_tactic_go_to_station') {
+    addUniqueTactic(tracking.tacticTypesUsed, 'go_to_station');
+  }
+  if (params.actorId === hId && params.action.type === 'use_tactic_choose_dice') {
+    addUniqueTactic(tracking.tacticTypesUsed, 'choose_dice');
+  }
+  if (params.actorId === hId && params.action.type === 'use_tactic_free_house') {
+    addUniqueTactic(tracking.tacticTypesUsed, 'free_house');
+  }
+  if (params.actorId === hId && params.action.type === 'use_tactic_free_land') {
+    addUniqueTactic(tracking.tacticTypesUsed, 'free_land');
+  }
   if (
     params.actorId === hId &&
     params.action.type === 'choose_step_adjust' &&

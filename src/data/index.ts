@@ -29,9 +29,14 @@ export {
 export {
   TACTIC_CARDS,
   TACTIC_CARD_IDS,
+  TACTIC_CARDS_BY_RARITY,
+  TACTIC_RARITIES,
+  TACTIC_RARITY_ORDER,
   TACTIC_RULES,
   type TacticCardConfig,
   type TacticCardId,
+  type TacticRarity,
+  type TacticRarityConfig,
 } from './tactics';
 export {
   AI_PROFILES,

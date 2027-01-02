@@ -4,7 +4,6 @@ import {
   CHARACTER_SKILLS,
   GAME_RULES,
   TACTIC_CARDS,
-  TACTIC_CARD_IDS,
   TACTIC_RULES,
   type DeckType,
   type PropertyTileConfig,
@@ -59,7 +58,7 @@ import {
   getPlayerById,
 } from './helpers';
 import { calculateRent, type RentCalculationOptions } from './rent';
-import { createRngState, nextInt, rollDice } from './rng';
+import { createRngState, rollDice } from './rng';
 import {
   applyAcceptTrade,
   applyProposeTrade,
@@ -78,12 +77,19 @@ import {
 import {
   canDeferCurrentDebt,
   consumeTacticCard,
+  createPendingCrateOffer,
   getHalfRentAmount,
   maybeEnterTacticChoicePhase,
+  rollTacticCrate,
   validateChooseStepAdjust,
   validatePayDeferredDebt,
   validatePickTacticCard,
   validateRentDecision,
+  validateUseTacticChooseDice,
+  validateUseTacticFreeHouse,
+  validateUseTacticFreeLand,
+  validateUseTacticGoToStation,
+  validateUseTacticInstantCash,
 } from './tactics';
 import type {
   ActionResult,
@@ -192,9 +198,9 @@ export function createGame(options: CreateGameOptions): GameState {
     const count = Math.min(TACTIC_RULES.maxCards, campaignCfg.rules.startingTacticCards ?? 0);
     for (const player of state.players) {
       for (let i = 0; i < count; i += 1) {
-        const pick = nextInt(state.rng, 0, TACTIC_CARD_IDS.length - 1);
-        state.rng = pick.rng;
-        player.tacticCards.push(TACTIC_CARD_IDS[pick.value]);
+        const rolled = rollTacticCrate(state.rng);
+        state.rng = rolled.rng;
+        player.tacticCards.push(rolled.cardId);
       }
     }
   }
@@ -246,14 +252,13 @@ function awardPassGoBonus(state: GameState, playerId: number): void {
     );
   }
   if (state.tacticsEnabled && !player.bankrupt && !state.pendingTacticOffer) {
-    state.pendingTacticOffer = {
-      playerId,
-      options: [...TACTIC_CARD_IDS],
-    };
+    const crate = createPendingCrateOffer(state.rng, playerId);
+    state.rng = crate.rng;
+    state.pendingTacticOffer = crate.offer;
     addLog(
       state,
       'tactic',
-      `${player.name} qua Xuất phát: được chọn 1 trong 3 thẻ mưu kế.`,
+      `${player.name} qua Xuất phát: mở hòm thẻ mưu kế!`,
       { actorId: playerId, tileIndex: GAME_RULES.goTileIndex },
     );
   }
@@ -368,6 +373,17 @@ function resolveLanding(
   }
 
   if (tile.kind === 'tax') {
+    if (state.tacticsEnabled && player.tacticCards.includes('tax_free')) {
+      consumeTacticCard(player, 'tax_free');
+      addLog(
+        state,
+        'tactic',
+        `${player.name} dùng thẻ ${TACTIC_CARDS.tax_free.name}, miễn toàn bộ ${tile.name}!`,
+        { actorId: playerId, tileIndex: tile.index, amount: 0 },
+      );
+      state.phase = 'post_roll';
+      return;
+    }
     const taxAmount = getEffectiveTaxAmount(state, playerId, tile.amount);
     const saved = tile.amount - taxAmount;
     addLog(
@@ -528,7 +544,10 @@ function resolveLanding(
       return;
     }
 
-    if (state.tacticsEnabled && player.tacticCards.includes('half_rent')) {
+    if (
+      state.tacticsEnabled &&
+      (player.tacticCards.includes('half_rent') || player.tacticCards.includes('free_rent'))
+    ) {
       state.pendingRentDecision = {
         payerId: playerId,
         ownerId: owner.id,
@@ -538,10 +557,11 @@ function resolveLanding(
         reason: `Tiền thuê ${tile.name}`,
       };
       state.phase = 'rent_decision';
+      const canFree = player.tacticCards.includes('free_rent');
       addLog(
         state,
         'tactic',
-        `${player.name} dừng tại ${tile.name} (thuê ${rent} tr) — có thể dùng thẻ ${TACTIC_CARDS.half_rent.name} còn ${getHalfRentAmount(rent)} tr.`,
+        `${player.name} dừng tại ${tile.name} (thuê ${rent} tr) — có thể dùng thẻ ${canFree ? TACTIC_CARDS.free_rent.name : TACTIC_CARDS.half_rent.name}.`,
         { actorId: playerId, tileIndex: tile.index, amount: rent },
       );
       return;
@@ -705,15 +725,27 @@ export function validateAction(
     case 'choose_step_adjust':
       return validateChooseStepAdjust(state, playerId, action.delta);
     case 'pay_rent_full':
-      return validateRentDecision(state, playerId, false);
+      return validateRentDecision(state, playerId, 'full');
     case 'use_tactic_half_rent':
-      return validateRentDecision(state, playerId, true);
+      return validateRentDecision(state, playerId, 'half');
+    case 'use_tactic_free_rent':
+      return validateRentDecision(state, playerId, 'free');
     case 'use_tactic_defer_debt': {
       if (!canDeferCurrentDebt(state, playerId)) {
         return { ok: false, error: 'Hiện không thể dùng thẻ Hoãn nợ cho khoản nợ này.' };
       }
       return { ok: true };
     }
+    case 'use_tactic_instant_cash':
+      return validateUseTacticInstantCash(state, playerId);
+    case 'use_tactic_go_to_station':
+      return validateUseTacticGoToStation(state, playerId, action.tileIndex);
+    case 'use_tactic_choose_dice':
+      return validateUseTacticChooseDice(state, playerId, action.total);
+    case 'use_tactic_free_house':
+      return validateUseTacticFreeHouse(state, playerId, action.tileIndex);
+    case 'use_tactic_free_land':
+      return validateUseTacticFreeLand(state, playerId, action.tileIndex);
     case 'pay_deferred_debt':
       return validatePayDeferredDebt(state, playerId);
     case 'pick_tactic_card':
@@ -891,12 +923,25 @@ export function applyAction(
       break;
     }
     case 'pay_rent_full':
-    case 'use_tactic_half_rent': {
+    case 'use_tactic_half_rent':
+    case 'use_tactic_free_rent': {
       const pending = state.pendingRentDecision!;
       state.pendingRentDecision = null;
       const owner = getPlayerById(state, pending.ownerId);
+      const useFree = action.type === 'use_tactic_free_rent';
       const useHalf = action.type === 'use_tactic_half_rent';
-      const rentToPay = useHalf ? pending.halfRent : pending.fullRent;
+      const rentToPay = useFree ? 0 : useHalf ? pending.halfRent : pending.fullRent;
+      if (useFree) {
+        consumeTacticCard(player, 'free_rent');
+        addLog(
+          state,
+          'tactic',
+          `${player.name} dùng thẻ ${TACTIC_CARDS.free_rent.name}: miễn toàn bộ ${pending.fullRent} tr tiền thuê tại ${getTile(pending.tileIndex).name}!`,
+          { actorId: playerId, tileIndex: pending.tileIndex, amount: 0 },
+        );
+        state.phase = 'post_roll';
+        break;
+      }
       if (useHalf) {
         consumeTacticCard(player, 'half_rent');
         addLog(
@@ -923,6 +968,100 @@ export function applyAction(
       if (paid) {
         state.phase = 'post_roll';
       }
+      break;
+    }
+    case 'use_tactic_instant_cash': {
+      consumeTacticCard(player, 'instant_cash_100');
+      const bonus = TACTIC_RULES.instantCashAmount;
+      player.cash += bonus;
+      addLog(
+        state,
+        'tactic',
+        `${player.name} dùng thẻ ${TACTIC_CARDS.instant_cash_100.name}, nhận ngay +${bonus} triệu!`,
+        { actorId: playerId, amount: bonus },
+      );
+      break;
+    }
+    case 'use_tactic_go_to_station': {
+      consumeTacticCard(player, 'go_to_station');
+      const targetIdx = action.tileIndex;
+      const targetTile = getTile(targetIdx);
+      const wrapped = targetIdx < player.position;
+      const dist = (targetIdx - player.position + GAME_RULES.boardSize) % GAME_RULES.boardSize;
+      player.position = targetIdx;
+      addLog(
+        state,
+        'tactic',
+        `${player.name} dùng thẻ ${TACTIC_CARDS.go_to_station.name}, di chuyển thẳng tới ${targetTile.name}!`,
+        { actorId: playerId, tileIndex: targetIdx },
+      );
+      if (wrapped) {
+        awardPassGoBonus(state, playerId);
+      }
+      maybePauseForTacticOrResolveLanding(state, playerId, dist);
+      break;
+    }
+    case 'use_tactic_choose_dice': {
+      consumeTacticCard(player, 'choose_dice');
+      const total = action.total;
+      let d1 = Math.floor(total / 2);
+      let d2 = total - d1;
+      if (d1 === d2 && total > 2 && total < 12) {
+        d1 -= 1;
+        d2 += 1;
+      }
+      state.lastDice = [d1, d2];
+      state.hasRolled = true;
+      state.extraRollEarned = false;
+      player.consecutiveDoubles = 0;
+      addLog(
+        state,
+        'tactic',
+        `${player.name} dùng thẻ ${TACTIC_CARDS.choose_dice.name}, chọn đi đúng ${total} bước!`,
+        { actorId: playerId },
+      );
+      movePlayerBySteps(state, playerId, total);
+      maybePauseForTacticOrResolveLanding(state, playerId, total);
+      break;
+    }
+    case 'use_tactic_free_house': {
+      consumeTacticCard(player, 'free_house');
+      const tile = getTile(action.tileIndex);
+      const prop = state.properties[action.tileIndex];
+      if (prop.houses < GAME_RULES.maxHousesPerProperty) {
+        prop.houses += 1;
+        state.bank.houses -= 1;
+        addLog(
+          state,
+          'tactic',
+          `${player.name} dùng thẻ ${TACTIC_CARDS.free_house.name}: xây miễn phí nhà thứ ${prop.houses} trên ${tile.name}!`,
+          { actorId: playerId, tileIndex: action.tileIndex, amount: 0 },
+        );
+      } else {
+        prop.houses = 0;
+        prop.hasHotel = true;
+        state.bank.houses += GAME_RULES.maxHousesPerProperty;
+        state.bank.hotels -= 1;
+        addLog(
+          state,
+          'tactic',
+          `${player.name} dùng thẻ ${TACTIC_CARDS.free_house.name}: nâng cấp miễn phí lên Cao ốc trên ${tile.name}!`,
+          { actorId: playerId, tileIndex: action.tileIndex, amount: 0 },
+        );
+      }
+      break;
+    }
+    case 'use_tactic_free_land': {
+      consumeTacticCard(player, 'free_land');
+      const tile = getTile(action.tileIndex);
+      const prop = state.properties[action.tileIndex];
+      prop.ownerId = playerId;
+      addLog(
+        state,
+        'tactic',
+        `${player.name} dùng thẻ Vàng ${TACTIC_CARDS.free_land.name}: sở hữu ngay ${tile.name} không mất tiền!`,
+        { actorId: playerId, tileIndex: action.tileIndex, amount: 0 },
+      );
       break;
     }
     case 'use_tactic_defer_debt': {
@@ -1331,6 +1470,7 @@ export function getAvailableActionTypes(state: GameState): GameAction['type'][] 
   if (state.phase === 'rent_decision') {
     actions.push('pay_rent_full');
     if (player.tacticCards.includes('half_rent')) actions.push('use_tactic_half_rent');
+    if (player.tacticCards.includes('free_rent')) actions.push('use_tactic_free_rent');
     return actions;
   }
 

@@ -489,11 +489,13 @@ export class GameController {
 
     const baseDelay = AI_DIFFICULTIES[slot.difficulty].uiDelayMs;
     const rawDelay =
-      this.state.phase === 'auction' ||
-      this.state.phase === 'debt' ||
-      this.state.phase === 'trade_response'
-        ? Math.max(450, Math.round(baseDelay * 0.85))
-        : baseDelay;
+      this.state.phase === 'tactic_choice'
+        ? 180
+        : this.state.phase === 'auction' ||
+            this.state.phase === 'debt' ||
+            this.state.phase === 'trade_response'
+          ? Math.max(450, Math.round(baseDelay * 0.85))
+          : baseDelay;
     const delay = this.skipAnimations
       ? Math.max(60, Math.round(rawDelay / 6))
       : Math.max(90, Math.round(rawDelay / this.speedMultiplier));
@@ -793,11 +795,13 @@ export class GameController {
       this.writeAutosave();
     }
 
-    const movedBySkill =
-      action.type === 'use_active_skill' &&
+    const movedBySkillOrTactic =
+      (action.type === 'use_active_skill' ||
+        action.type === 'use_tactic_go_to_station' ||
+        action.type === 'use_tactic_choose_dice') &&
       prevState.players[playerId]?.position !== this.state.players[playerId]?.position;
 
-    if (movedBySkill) {
+    if (movedBySkillOrTactic) {
       this.busy = true;
       this.selectedTileIndex = null;
       this.scene.setSelectedTile(null);
@@ -883,7 +887,7 @@ export class GameController {
     }
 
     this.scene.syncStateImmediate(this.state);
-    if (action.type === 'build_house') {
+    if (action.type === 'build_house' || action.type === 'use_tactic_free_house') {
       this.scene.playBuildAnimation(prevState, this.state, action.tileIndex);
     }
     this.renderHud();
@@ -937,7 +941,7 @@ export class GameController {
     }
 
     // 5. Xây nhà / Cao ốc
-    if (action.type === 'build_house') {
+    if (action.type === 'build_house' || action.type === 'use_tactic_free_house') {
       const prevProp = prevState.properties[action.tileIndex];
       const nextProp = nextState.properties[action.tileIndex];
       const builtHotel = Boolean(!prevProp?.hasHotel && nextProp?.hasHotel);
